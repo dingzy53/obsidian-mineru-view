@@ -1,6 +1,8 @@
 # PLAN: keep merged table cells aligned when copying (mineru-view)
 
-> Branch: `fix/merged-table-cells` (from `main`) · Date: 2026-12-23 · Status: Planned. Nothing is implemented or tested yet.
+> Branch: `fix/merged-table-cells` (from `main`) · Date: 2026-12-23 · Status: Implemented. All local checks and the full `test:e2e` pass (Linux).
+>
+> Still open: pasting a merged table from a real PDF into a note, a spreadsheet and a LaTeX document.
 >
 > The finished QA audit plan is preserved in git history.
 
@@ -35,7 +37,7 @@ The existing fixture test did not catch this because it uses the first table, wh
 
 ### 2. Out-of-range character references throw (`decodeCodePoint` in the same file)
 
-**Exists:** yes, from reading. `String.fromCodePoint` throws a `RangeError` above `0x10FFFF`, and only `Number.isFinite` is checked. `openBoxMenu` formats every table while building the menu, outside any `try`, so text such as `&#x110000;` would stop the menu from opening. Unlikely in real output, but a one-line fix.
+**Exists:** yes, reproduced by a unit test. `String.fromCodePoint` throws a `RangeError` above `0x10FFFF`, and only `Number.isFinite` is checked. `openBoxMenu` formats every table while building the menu, outside any `try`, so text such as `&#x110000;` would stop the menu from opening. Unlikely in real output, but a one-line fix.
 
 ### 3. A failed E2E run is not retried (`.github/workflows/check-new-obsidian.yml:23-39`)
 
@@ -57,7 +59,7 @@ Keep `permissions: actions: write`; it already covers reading runs. Keep the tim
 
 **Not changed:** the `check` job in `e2e.yml` crashes with `KeyError: 'abandoned'` on such a run, inside the third-party `alls-green` action. The run is red either way, which is correct.
 
-**Verify:** after merging, start the check by hand (add `workflow_dispatch:` to its triggers) and read its log. The workflow only runs from `main`, so it cannot be fully checked on this branch. Apply the same file to all seven repos so they stay identical.
+**Verify:** after merging, start the check by hand (it now has a `workflow_dispatch` trigger) and read its log. The workflow only runs from `main`, so it cannot be fully checked on this branch. Apply the same file to all seven repos so they stay identical.
 
 ## Fix design
 
@@ -68,26 +70,26 @@ Replace the list of rows with a grid in which every cell knows its place:
 ```ts
 interface TableCell {
 	text: string;
-	/** Columns covered; only on the cell that carries the text. */
+	/** Columns the cell covers; empty cells hold the positions after the first. */
 	colspan: number;
-	/** True for a position covered by a merged cell that starts elsewhere. */
-	covered: boolean;
 }
 ```
+
+No `covered` flag is needed: every covered position is an empty cell with `colspan` 1. LaTeX steps over the positions beside a `colspan`, and prints the ones below a `rowspan` as empty cells.
 
 For each `<tr>`, walk the columns from the left:
 
 1. Skip positions still covered by a `rowspan` from an earlier row, and fill them with an empty covered cell.
 2. Place the next `<td>`/`<th>` at the first free position.
-3. Fill the rest of its `colspan` with empty covered cells, and mark its columns as covered for the next `rowspan - 1` rows.
+3. Fill the rest of its `colspan` with empty covered cells, and store for each of its columns the row where the `rowspan` ends.
 
 Rules:
 
 - Read spans with a small regex on the opening tag; accept double, single and no quotes.
 - A missing or invalid value counts as 1. `rowspan="0"` means "to the end of the table".
-- Clamp `colspan` to 1000 (the HTML limit) and `rowspan` to the rows that remain, so bad input cannot allocate a huge grid.
+- Clamp `colspan` to 1000 (the HTML limit). That alone is not enough, because many such cells still make a huge grid. So spans only count up to column 1000, or fewer in a table with more than 100 rows (100,000 positions in total). A cell after that column is kept, but its spans count as 1.
 - Keep an empty `<tr>` when a `rowspan` reaches into it; drop it otherwise, as today.
-- Pad short rows on the right only after placing every cell.
+- Pad short rows on the right only after placing every cell, and only in Markdown and LaTeX. TSV does not pad them today, and tables without spans must not change.
 - Remove the existing `.filter(...)` on cells: its condition is always true.
 
 No DOM parser: this file is a pure module, and its tests run without a DOM.
@@ -116,10 +118,10 @@ Return the original text unless the code point is at most `0x10FFFF`.
 
 ## Order of work
 
-1. `[ ]` A and B, with tests.
-2. `[ ]` C, with a test.
-3. `[ ]` README: one line under Usage or Limitations saying merged cells become empty cells in Markdown and TSV.
-4. `[ ]` CI workflow.
+1. `[x]` A and B, with tests.
+2. `[x]` C, with a test.
+3. `[x]` README: one line under Usage or Limitations saying merged cells become empty cells in Markdown and TSV.
+4. `[x]` CI workflow. Its decisions were tested against simulated runs; check its log after merging.
 
 Keep the AGPL source header in `copyFormatter.ts`.
 
