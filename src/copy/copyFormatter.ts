@@ -135,19 +135,19 @@ function htmlTableToMarkdown(html: string): string {
 		return "";
 	}
 
-	const columnCount = Math.max(...rows.map((row) => row.length));
-	const normalizedRows = rows.map((row) => padCells(row, columnCount));
-	const header = normalizedRows[0].map(formatMarkdownCell);
+	const columnCount = countColumns(rows);
+	const normalizedRows = rows.map((row) =>
+		padCells(row, columnCount).map((cell) => formatMarkdownCell(cell.text)),
+	);
 	const separator = Array.from({ length: columnCount }, () => "---");
-	const body = normalizedRows
-		.slice(1)
-		.map((row) => row.map(formatMarkdownCell));
-	return [header, separator, ...body].map(formatMarkdownRow).join("\n");
+	return [normalizedRows[0], separator, ...normalizedRows.slice(1)]
+		.map(formatMarkdownRow)
+		.join("\n");
 }
 
 function htmlTableToTsv(html: string): string {
 	return parseHtmlTableRows(html)
-		.map((row) => row.map(formatTsvCell).join("\t"))
+		.map((row) => row.map((cell) => formatTsvCell(cell.text)).join("\t"))
 		.join("\n");
 }
 
@@ -157,28 +157,97 @@ function htmlTableToLatex(html: string): string {
 		return "";
 	}
 
-	const columnCount = Math.max(...rows.map((row) => row.length));
+	const columnCount = countColumns(rows);
 	const columns = "c".repeat(columnCount);
 	const body = rows
-		.map((row) => padCells(row, columnCount).map(formatLatexCell).join(" & "))
+		.map((row) => formatLatexRow(padCells(row, columnCount)))
 		.join(" \\\\\n");
 	return `\\begin{tabular}{${columns}}\n${body}\n\\end{tabular}`;
 }
 
-function parseHtmlTableRows(html: string): string[][] {
-	const rows: string[][] = [];
-	const table = findHtmlTable(html);
-	for (const rowMatch of table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
-		const cells = [
-			...rowMatch[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi),
-		]
-			.map((match) => normalizeHtmlCellText(match[1]))
-			.filter((cell, index, row) => cell || row.length > 1 || index === 0);
-		if (cells.length > 0) {
-			rows.push(cells);
+interface TableCell {
+	text: string;
+	/** Columns the cell covers; empty cells hold the positions after the first. */
+	colspan: number;
+}
+
+/** Bounds on the grid, so absurd spans cannot blow it up. */
+const MAX_COLSPAN = 1000;
+const MAX_SPANNED_POSITIONS = 100_000;
+
+/**
+ * The rows of a table as a grid: a merged cell has its text at the top left,
+ * and empty cells at the other positions it covers. Rows can differ in length.
+ */
+function parseHtmlTableRows(html: string): TableCell[][] {
+	const rows: TableCell[][] = [];
+	const rowMatches = [
+		...findHtmlTable(html).matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi),
+	];
+	// Spans count only up to this column; the cells after it are still kept.
+	const maxColumn = Math.min(
+		MAX_COLSPAN,
+		Math.ceil(MAX_SPANNED_POSITIONS / rowMatches.length),
+	);
+	// Per column, the index of the first row below the cell that covers it.
+	const coveredUntil: number[] = [];
+
+	rowMatches.forEach((rowMatch, rowIndex) => {
+		const row: TableCell[] = [];
+		const isCovered = (column: number): boolean =>
+			coveredUntil[column] > rowIndex;
+		const fillTo = (column: number): void => {
+			while (row.length < column) {
+				row.push({ text: "", colspan: 1 });
+			}
+		};
+
+		for (const [, attributes, content] of rowMatch[1].matchAll(
+			/<t[dh]\b([^>]*)>([\s\S]*?)<\/t[dh]>/gi,
+		)) {
+			while (isCovered(row.length)) {
+				fillTo(row.length + 1);
+			}
+			const start = row.length;
+			const canSpan = start < maxColumn;
+			const colspan = canSpan
+				? Math.min(readSpan(attributes, "colspan") || 1, maxColumn - start)
+				: 1;
+			// rowspan="0" reaches down to the last row.
+			const rowspan = canSpan
+				? readSpan(attributes, "rowspan") || Infinity
+				: 1;
+			row.push({ text: normalizeHtmlCellText(content), colspan });
+			fillTo(start + colspan);
+			for (let column = start; column < row.length; column++) {
+				coveredUntil[column] = Math.max(
+					coveredUntil[column] ?? 0,
+					rowIndex + rowspan,
+				);
+			}
 		}
-	}
+		for (let column = row.length; column < coveredUntil.length; column++) {
+			if (isCovered(column)) {
+				fillTo(column + 1);
+			}
+		}
+		if (row.length > 0) {
+			rows.push(row);
+		}
+	});
 	return rows;
+}
+
+/** A span attribute of a cell's opening tag; 1 when missing or not a number. */
+function readSpan(attributes: string, name: "colspan" | "rowspan"): number {
+	const match = new RegExp(`\\s${name}\\s*=\\s*["']?\\s*(\\d+)`, "i").exec(
+		attributes,
+	);
+	return match ? Number(match[1]) : 1;
+}
+
+function countColumns(rows: TableCell[][]): number {
+	return rows.reduce((count, row) => Math.max(count, row.length), 0);
 }
 
 /**
@@ -234,15 +303,18 @@ function decodeHtmlEntities(value: string): string {
 }
 
 function decodeCodePoint(fallback: string, codePoint: number): string {
-	return Number.isFinite(codePoint)
+	return codePoint <= 0x10ffff
 		? String.fromCodePoint(codePoint)
 		: fallback;
 }
 
-function padCells(row: string[], columnCount: number): string[] {
+function padCells(row: TableCell[], columnCount: number): TableCell[] {
 	return [
 		...row,
-		...Array.from({ length: columnCount - row.length }, () => ""),
+		...Array.from({ length: columnCount - row.length }, () => ({
+			text: "",
+			colspan: 1,
+		})),
 	];
 }
 
@@ -262,6 +334,19 @@ function formatTsvCell(value: string): string {
 	return renderCell(value, (text) => text)
 		.replace(/\t/g, " ")
 		.replace(/\r?\n/g, " ");
+}
+
+/** A merged cell's `\multicolumn` stands for all the columns it covers. */
+function formatLatexRow(row: TableCell[]): string {
+	const cells: string[] = [];
+	for (let column = 0; column < row.length; column += row[column].colspan) {
+		const { text, colspan } = row[column];
+		const value = formatLatexCell(text);
+		cells.push(
+			colspan > 1 ? `\\multicolumn{${colspan}}{c}{${value}}` : value,
+		);
+	}
+	return cells.join(" & ");
 }
 
 function formatLatexCell(value: string): string {

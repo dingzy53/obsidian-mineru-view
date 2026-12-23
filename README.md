@@ -98,6 +98,7 @@ Commands (no default hotkeys): **Cycle layout mode**, **Show all layout boxes**,
 
 - **Links to a region** look like `[[paper.pdf#page=6&rect=118,606,493,681|Table p.6]]`. Obsidian opens the PDF at that page. Highlighting the region itself needs a plugin that understands `rect`, such as PDF Companion or PDF++.
 - **Embeds.** Obsidian's PDF embed shows a whole page and ignores `rect`, so "Copy page embed" gives you the page. For a cropped figure, table or formula use "Copy image embed", which embeds the picture MinerU exported.
+- **Merged table cells.** Markdown and TSV have no merged cells: the text goes in the top-left cell and the other cells stay empty.
 - **Rotated pages** are not supported: boxes are placed for the page as MinerU saw it.
 - **Embedded PDFs** (`![[paper.pdf]]` inside a note) do not get an overlay, only PDF tabs do.
 
