@@ -214,6 +214,9 @@ describe("tables with merged cells", () => {
 		['colspan=""', 1],
 		["colspan", 1],
 		['data-colspan="2"', 1],
+		['title="note colspan=3"', 1],
+		['title="a > b colspan=3" colspan=2', 2],
+		['colspan="3abc"', 1],
 		[`colspan="${"9".repeat(400)}"`, 1000],
 	])("reads the attribute %s", (attribute, width) => {
 		const [row] = tsvGrid(tableBox(`<td ${attribute}>a</td><td>b</td>`));
@@ -246,6 +249,25 @@ describe("tables with merged cells", () => {
 				expect(text.match(/x/g)?.length).toBe(count);
 			}
 		}
+	});
+
+	it("keeps nested text in the outer cell and keeps later rows and columns", () => {
+		const inner = "<table><tr><td>one</td><td>two</td></tr></table>";
+		const html = `<table><tr><td rowspan=2>${inner}</td><td>out</td></tr><tr><td>row2</td></tr></table>`;
+		const table = box({ type: "table", markdown: "Before " + html + " after" });
+		expect(tsvGrid(table)).toEqual([["one two", "out"], ["", "row2"]]);
+		expect(formatTableBoxForCopy(table, "html")).toBe(html);
+	});
+
+	it("ends both open and numbered spans at row-group boundaries", () => {
+		const html = `<table>
+			<thead><tr><th rowspan="0">H</th><th>V</th></tr><tr><th>V2</th></tr></thead>
+			<tbody><tr><td rowspan="3">r1</td><td>1</td></tr></tbody>
+			<tbody><tr><td rowspan="0">r2</td><td>2</td></tr></tbody>
+			<tfoot><tr><td>total</td><td>3</td></tr></tfoot></table>`;
+		expect(tsvGrid(box({ type: "table", markdown: html }))).toEqual([
+			["H", "V"], ["", "V2"], ["r1", "1"], ["r2", "2"], ["total", "3"],
+		]);
 	});
 
 	it("does not throw on malformed or nested tables", () => {
