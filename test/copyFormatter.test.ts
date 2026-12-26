@@ -95,6 +95,32 @@ describe("tables", () => {
 	});
 });
 
+describe("table text and formulas", () => {
+	it("keeps comparisons intact across math and prose boundaries", () => {
+		const table = tableBox("<td><eq>a < b</eq> and <eq>c > d</eq></td><td><eq class='x'>p < 0.05</eq> <sup>*</sup></td>");
+		expect(tsvGrid(table)).toEqual([["$a < b$ and $c > d$", "$p < 0.05$ *"]]);
+		expect(latexRows(table)).toEqual(["$a < b$ and $c > d$ & $p < 0.05$ *"]);
+		expect(formatTableBoxForCopy(table, "markdown")).toContain("| $a < b$ and $c > d$ | $p < 0.05$ * |");
+	});
+
+	it("decodes entities before normalizing whitespace, including inside math", () => {
+		const table = tableBox("<td>A&#10;B&#x0a;C&#13;D&apos;s</td><td><eq>a&#9;&lt; b</eq></td>");
+		expect(tsvGrid(table)).toEqual([["A B C D's", "$a < b$"]]);
+		expect(formatTableBoxForCopy(table, "markdown")).toBe("| A B C D's | $a < b$ |\n| --- | --- |");
+	});
+
+	it("protects Markdown columns while preserving LaTeX norms", () => {
+		const table = tableBox(String.raw`<td><eq>\|x\|_2</eq></td><td>a|b</td>`);
+		expect(formatTableBoxForCopy(table, "markdown").split("\n")[0]).toBe(String.raw`| $\\\|x\\\|_2$ | a\|b |`);
+		expect(tsvGrid(table)).toEqual([[String.raw`$\|x\|_2$`, "a|b"]]);
+	});
+
+	it("preserves literal private-use characters in prose and math", () => {
+		const table = tableBox("<td>\uE000A\uE001 <eq>\uE000B\uE001</eq></td>");
+		expect(tsvGrid(table)).toEqual([["\uE000A\uE001 $\uE000B\uE001$"]]);
+	});
+});
+
 describe("tables with merged cells", () => {
 	const cells = (...texts: string[]): string => texts.map((text) => `<td>${text}</td>`).join("");
 

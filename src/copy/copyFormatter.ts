@@ -166,7 +166,7 @@ function htmlTableToLatex(html: string): string {
 }
 
 interface TableCell {
-	text: string;
+	text: CellText;
 	/** Columns the cell covers; empty cells hold the positions after the first. */
 	colspan: number;
 }
@@ -250,41 +250,37 @@ function countColumns(rows: TableCell[][]): number {
 	return rows.reduce((count, row) => Math.max(count, row.length), 0);
 }
 
-/**
- * Private-use markers around a cell's inline formulas, so each output format
- * can escape the text around a formula without touching the formula itself.
- */
-const MATH_OPEN = "\uE000";
-const MATH_CLOSE = "\uE001";
-const MATH_SEGMENT = /\uE000([^\uE000\uE001]*)\uE001/g;
+// Keep formulas separate from prose. Stripping tags across an inequality
+// like <eq>a < b</eq> can swallow the closing tag and the following text.
+type CellText = string | { text: string; math: boolean }[];
 
-/** Renders a parsed cell: `escapeText` for the text, `$…$` around formulas. */
-function renderCell(cell: string, escapeText: (text: string) => string): string {
-	let rendered = "";
-	let last = 0;
-	for (const match of cell.matchAll(MATH_SEGMENT)) {
-		rendered += escapeText(cell.slice(last, match.index)) + `$${match[1]}$`;
-		last = match.index + match[0].length;
-	}
-	return rendered + escapeText(cell.slice(last));
+function renderCell(cell: CellText, escapeText: (text: string) => string): string {
+	if (typeof cell === "string") return escapeText(cell);
+	return cell.map(({ text, math }) => math ? `$${text}$` : escapeText(text)).join("");
 }
 
-function normalizeHtmlCellText(value: string): string {
-	return decodeHtmlEntities(
-		value
-			// Middle JSON 2.0 marks inline formulas in cells as <eq>…</eq>.
-			.replace(/<eq>([\s\S]*?)<\/eq>/gi, (_match, formula: string) => `${MATH_OPEN}${formula.trim()}${MATH_CLOSE}`)
-			.replace(/<br\s*\/?>/gi, "\n")
-			.replace(/<[^>]+>/g, "")
-			.replace(/\r?\n/g, " ")
-			.replace(/\s+/g, " ")
-			.trim(),
-	);
+function normalizeHtmlCellText(value: string): CellText {
+	const clean = (text: string): string => decodeHtmlEntities(text).replace(/\s+/g, " ");
+	const prose = (text: string): string => clean(text
+		.replace(/<\/?(?:br|tr|td|th|table)\b[^>]*>/gi, " ")
+		.replace(/<\/?[a-z][^>]*>/gi, ""));
+	const parts: { text: string; math: boolean }[] = [];
+	let last = 0;
+	for (const match of value.matchAll(/<eq\b[^>]*>([\s\S]*?)<\/eq\s*>/gi)) {
+		const text = prose(value.slice(last, match.index));
+		parts.push({ text: last === 0 ? text.trimStart() : text, math: false });
+		parts.push({ text: clean(match[1]).trim(), math: true });
+		last = match.index + match[0].length;
+	}
+	if (!parts.length) return prose(value).trim();
+	parts.push({ text: prose(value.slice(last)).trimEnd(), math: false });
+	return parts;
 }
 
 function decodeHtmlEntities(value: string): string {
 	const namedEntities: Record<string, string> = {
 		amp: "&",
+		apos: "'",
 		gt: ">",
 		lt: "<",
 		nbsp: " ",
@@ -298,7 +294,7 @@ function decodeHtmlEntities(value: string): string {
 		if (key.startsWith("#")) {
 			return decodeCodePoint(entity, parseInt(key.slice(1), 10));
 		}
-		return namedEntities[key] ?? entity;
+		return Object.hasOwn(namedEntities, key) ? namedEntities[key] : entity;
 	});
 }
 
@@ -322,15 +318,14 @@ function formatMarkdownRow(row: string[]): string {
 	return `| ${row.join(" | ")} |`;
 }
 
-/**
- * A pipe would end the cell, also inside a formula. Backslashes stay as they
- * are: doubling them would break the LaTeX of inline formulas.
- */
-function formatMarkdownCell(value: string): string {
-	return renderCell(value, (text) => text).replace(/\|/g, "\\|");
+/** Escape the delimiter and any literal backslashes immediately before it. */
+function formatMarkdownCell(value: CellText): string {
+	return renderCell(value, (text) => text).replace(/(\\*)\|/g, (_match, slashes: string) =>
+		slashes.repeat(2) + "\\|",
+	);
 }
 
-function formatTsvCell(value: string): string {
+function formatTsvCell(value: CellText): string {
 	return renderCell(value, (text) => text)
 		.replace(/\t/g, " ")
 		.replace(/\r?\n/g, " ");
@@ -349,7 +344,7 @@ function formatLatexRow(row: TableCell[]): string {
 	return cells.join(" & ");
 }
 
-function formatLatexCell(value: string): string {
+function formatLatexCell(value: CellText): string {
 	return renderCell(value, escapeLatexCell);
 }
 
