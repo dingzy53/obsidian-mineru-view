@@ -81,13 +81,7 @@ export default class MinerUPlugin extends Plugin implements OverlayHost {
 	openLegend(controller: OverlayController): void {
 		const result = controller.result;
 		if (!result) {
-			const folder = controller.resultFolder ?? "";
-			new Notice(
-				folder
-					? `No MinerU result found for this PDF. Put its output (with middle_json.json) in "${folder}".`
-					: "No MinerU result found for this PDF.",
-				8000,
-			);
+			new Notice(controller.resultMessage, 8000);
 			return;
 		}
 		new LegendModal(this.app, {
@@ -178,7 +172,7 @@ export default class MinerUPlugin extends Plugin implements OverlayHost {
 		};
 		const needsResult = (controller: OverlayController): boolean => {
 			if (controller.result) return true;
-			new Notice(`No MinerU result found in "${controller.resultFolder ?? ""}".`);
+			new Notice(controller.resultMessage);
 			return false;
 		};
 
@@ -195,7 +189,7 @@ export default class MinerUPlugin extends Plugin implements OverlayHost {
 			this.store.clear();
 			void controller.reload().then(() => {
 				if (![...this.controllers.values()].includes(controller)) return;
-				new Notice(controller.result ? "MinerU result reloaded." : "No MinerU result found for this PDF.");
+				new Notice(controller.result ? "MinerU result reloaded." : controller.resultMessage);
 			});
 		});
 		this.addCommand({

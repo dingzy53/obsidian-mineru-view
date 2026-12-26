@@ -39,7 +39,7 @@ function setup() {
 	const settings = { ...DEFAULT_SETTINGS };
 	const view = { containerEl: container, file: { path: "paper.pdf" } } as unknown as FileView;
 	const result = { pages: new Map() };
-	const store = { get: vi.fn(async () => result) };
+	const store = { get: vi.fn(async () => ({ result })) };
 	const controller = new OverlayController({ store, settings } as unknown as OverlayHost, view);
 	controller.start();
 	return {

@@ -46,6 +46,7 @@ export class OverlayController {
 	/** Per-view mode; starts from the default in settings. */
 	mode: OverlayMode;
 	result: MinerUResult | null = null;
+	resultMessage = "No MinerU result found for this PDF.";
 
 	private file: TFile | null;
 	private observer: MutationObserver | null = null;
@@ -105,9 +106,10 @@ export class OverlayController {
 	async reload(): Promise<void> {
 		if (this.destroyed) return;
 		const token = ++this.loadToken;
-		const result = this.file ? await this.host.store.get(this.file) : null;
+		const lookup = this.file ? await this.host.store.get(this.file) : null;
 		if (this.destroyed || token !== this.loadToken) return;
-		this.result = result;
+		this.result = lookup?.result ?? null;
+		this.resultMessage = lookup && !lookup.result ? lookup.message : "No MinerU result found for this PDF.";
 		this.refresh();
 	}
 
