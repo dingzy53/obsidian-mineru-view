@@ -6,7 +6,7 @@ import { findLivePages, findPageOf, getPageAspect, getPageNumber } from "../pdf/
 import type { MinerUResult, ResultStore } from "../results/store";
 import { nextMode, type MinerUSettings } from "../settingsModel";
 import { findBoxAt } from "./boxes";
-import { LAYER_CLASS, buildPageLayer, findBoxElement, getBoxIndexFromEvent, type LayerOptions } from "./render";
+import { LAYER_CLASS, buildPageLayer, getBoxIndexFromEvent, type LayerOptions, type PageLayer } from "./render";
 import { removeToolbarButton, syncToolbarButton } from "./toolbar";
 
 /** Where the pointer is: enough of a mouse event to find the box under it. */
@@ -55,7 +55,9 @@ export class OverlayController {
 	private loadToken = 0;
 	private destroyed = false;
 	/** The visible boxes of each page layer, for hit-testing. */
-	private readonly layerBoxes = new WeakMap<HTMLElement, NormalizedBox[]>();
+	private readonly layers = new WeakMap<HTMLElement, PageLayer>();
+	private waitingForSize = false;
+	private resize: ResizeObserver | null = null;
 	private readonly pointerListeners = new AbortController();
 	private pointer: PointerAt | null = null;
 	private pointerFrame: { win: Window; id: number } | null = null;
@@ -97,7 +99,10 @@ export class OverlayController {
 
 	/** Called when the view shows another file. */
 	setFile(file: TFile | null): void {
-		if (file?.path === this.file?.path) return;
+		if (file?.path === this.file?.path) {
+			if (this.waitingForSize) this.scheduleSync();
+			return;
+		}
 		this.file = file;
 		void this.reload();
 	}
@@ -126,6 +131,9 @@ export class OverlayController {
 	/** Rebuilds every layer; for changes of mode, settings or result. */
 	refresh(): void {
 		if (this.destroyed) return;
+		// This full pass supersedes any scan already queued by the observer.
+		if (this.frame) this.frame.win.cancelAnimationFrame(this.frame.id);
+		this.frame = null;
 		this.removeLayers();
 		this.sync();
 	}
@@ -136,6 +144,8 @@ export class OverlayController {
 		this.result = null;
 		this.observer?.disconnect();
 		this.observer = null;
+		this.resize?.disconnect();
+		this.resize = null;
 		this.stopMigrationWatch?.();
 		this.stopMigrationWatch = null;
 		this.cancelFrames();
@@ -154,9 +164,14 @@ export class OverlayController {
 
 	private observe(): void {
 		this.observer?.disconnect();
-		const win = this.container.win;
+		const win = this.container.win as Window & typeof globalThis;
+		this.resize?.disconnect();
+		this.resize = new win.ResizeObserver(() => {
+			if (this.waitingForSize) this.scheduleSync();
+		});
+		this.resize.observe(this.container);
 		// The constructor of the element's own window, so it also works in popouts.
-		this.observer = new (win as Window & typeof globalThis).MutationObserver(() => this.scheduleSync());
+		this.observer = new win.MutationObserver(() => this.scheduleSync());
 		this.observer.observe(this.container, {
 			childList: true,
 			subtree: true,
@@ -199,10 +214,13 @@ export class OverlayController {
 			{ onCycle: () => this.onToolbarClick(), onLegend: () => this.host.openLegend(this) },
 		);
 
+		this.waitingForSize = false;
+		if (!this.hovered?.isConnected) this.hovered = null;
 		const result = this.result;
 		const mode = this.mode;
 		if (!result || mode === "off") {
 			this.removeLayers();
+			this.observer?.takeRecords();
 			return;
 		}
 
@@ -211,22 +229,34 @@ export class OverlayController {
 			mode,
 			showBadges: settings.showIndexBadges,
 			showArrows: settings.showArrows,
-			hiddenTypes: new Set(settings.hiddenTypes),
 			fillOpacity: settings.fillOpacity,
 		};
+		const hidden = new Set(settings.hiddenTypes);
+		const mounts: { pageEl: HTMLElement; boxes: NormalizedBox[]; aspect: number }[] = [];
+		// Finish all geometry reads before appending any layers. Hidden tabs
+		// are retried when the view becomes visible or its layout changes.
 		for (const pageEl of findLivePages(this.container)) {
 			if (pageEl.querySelector(`:scope > .${LAYER_CLASS}`)) continue;
 			const pageNumber = getPageNumber(pageEl);
 			const boxes = pageNumber === null ? undefined : result.pages.get(pageNumber);
 			if (!boxes || boxes.length === 0) continue;
-			const layer = buildPageLayer(pageEl, boxes, { ...options, aspect: getPageAspect(pageEl) });
-			this.layerBoxes.set(
-				layer,
-				boxes.filter((box) => !options.hiddenTypes.has(box.type)),
-			);
-			// A click on a badge; the listener lives and dies with the layer element.
-			layer.addEventListener("click", (event) => this.onBadgeClick(event));
+			const visible = boxes.filter((box) => !hidden.has(box.type));
+			if (!visible.length) continue;
+			const aspect = options.showArrows && visible.length > 1 ? getPageAspect(pageEl) : 1;
+			if (aspect === null) {
+				this.waitingForSize = true;
+				continue;
+			}
+			mounts.push({ pageEl, boxes: visible, aspect });
 		}
+		for (const { pageEl, boxes, aspect } of mounts) {
+			const page = buildPageLayer(pageEl, boxes, { ...options, aspect });
+			this.layers.set(page.layer, page);
+			page.layer.addEventListener("click", (event) => this.onBadgeClick(event));
+		}
+		// This synchronous pass has reconciled the entire view. Do not
+		// schedule a second frame just to rediscover our own layer writes.
+		this.observer?.takeRecords();
 	}
 
 	private removeLayers(): void {
@@ -241,7 +271,7 @@ export class OverlayController {
 		if (!target || !(target as Node).instanceOf(Element)) return null;
 		const pageEl = findPageOf(target as Element);
 		const layer = pageEl?.querySelector<HTMLElement>(`:scope > .${LAYER_CLASS}`);
-		const boxes = layer ? this.layerBoxes.get(layer) : undefined;
+		const boxes = layer ? this.layers.get(layer)?.boxes : undefined;
 		if (!layer || !boxes) return null;
 
 		// On a badge, which sits outside its box: that box.
@@ -267,7 +297,7 @@ export class OverlayController {
 			const at = this.pointer;
 			this.pointer = null;
 			const hit = at ? this.boxAt(at) : null;
-			this.setHovered(hit ? findBoxElement(hit.layer, hit.box.rawIndex) : null);
+			this.setHovered(hit ? this.layers.get(hit.layer)?.elements.get(hit.box.rawIndex) ?? null : null);
 		});
 		this.pointerFrame = { win, id };
 	}

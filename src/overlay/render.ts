@@ -9,7 +9,6 @@ export interface LayerOptions {
 	mode: "all" | "hover";
 	showBadges: boolean;
 	showArrows: boolean;
-	hiddenTypes: ReadonlySet<string>;
 	fillOpacity: number;
 	/** Height over width of the page, for the arrow drawing. */
 	aspect: number;
@@ -20,6 +19,12 @@ function percent(value: number): string {
 	return `${Number((value * 100).toFixed(4))}%`;
 }
 
+export interface PageLayer {
+	layer: HTMLElement;
+	boxes: NormalizedBox[];
+	elements: Map<number, HTMLElement>;
+}
+
 /**
  * Builds the overlay of one page and appends it to the page element. Boxes are
  * positioned in percentages of the page, so the layer follows zoom without
@@ -27,21 +32,23 @@ function percent(value: number): string {
  * keeps text selection, links and clicks everywhere else, and the controller
  * finds the box under the pointer by its position.
  */
-export function buildPageLayer(pageEl: HTMLElement, boxes: NormalizedBox[], options: LayerOptions): HTMLElement {
-	const layer = pageEl.createDiv({ cls: [LAYER_CLASS, `mineru-mode-${options.mode}`] });
+export function buildPageLayer(pageEl: HTMLElement, boxes: NormalizedBox[], options: LayerOptions): PageLayer {
+	const layer = pageEl.doc.createElement("div");
+	const elements = new Map<number, HTMLElement>();
+	layer.classList.add(LAYER_CLASS, `mineru-mode-${options.mode}`);
 	layer.setCssProps({ "--mineru-fill-alpha": String(options.fillOpacity) });
 	layer.toggleClass("mineru-hide-badges", !options.showBadges);
 
-	const visible = boxes.filter((box) => !options.hiddenTypes.has(box.type));
-	if (options.showArrows) drawArrows(layer, sortByReadingOrder(visible), options.aspect);
+	if (options.showArrows) drawArrows(layer, sortByReadingOrder(boxes), options.aspect);
 
 	// Largest first, so a small box inside a large one stays reachable.
-	const byArea = [...visible].sort((a, b) => b.bbox.width * b.bbox.height - a.bbox.width * a.bbox.height);
+	const byArea = [...boxes].sort((a, b) => b.bbox.width * b.bbox.height - a.bbox.width * a.bbox.height);
 	for (const box of byArea) {
 		const boxEl = layer.createDiv({
 			cls: "mineru-box",
 			attr: { "data-mineru-box-type": box.type, [BOX_INDEX_ATTR]: String(box.rawIndex) },
 		});
+		elements.set(box.rawIndex, boxEl);
 		boxEl.setCssProps({
 			"--mineru-x": percent(box.bbox.x),
 			"--mineru-y": percent(box.bbox.y),
@@ -51,12 +58,8 @@ export function buildPageLayer(pageEl: HTMLElement, boxes: NormalizedBox[], opti
 		boxEl.createSpan({ cls: "mineru-box-index", text: String(box.pageIndexLabel), attr: { "aria-hidden": "true" } });
 		boxEl.createSpan({ cls: "mineru-box-label", text: formatBoxTypeLabel(box.type) });
 	}
-	return layer;
-}
-
-/** The element drawn for a box, if it is on this layer. */
-export function findBoxElement(layer: HTMLElement, rawIndex: number): HTMLElement | null {
-	return layer.querySelector<HTMLElement>(`[${BOX_INDEX_ATTR}="${rawIndex}"]`);
+	pageEl.appendChild(layer);
+	return { layer, boxes, elements };
 }
 
 /** The box a pointer event landed on (its badge), by its position in the result. */

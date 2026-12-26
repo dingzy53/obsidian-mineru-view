@@ -11,6 +11,10 @@ function frames() {
 	const pending = new Map<number, FrameRequestCallback>();
 	return {
 		MutationObserver,
+		ResizeObserver: class {
+			observe() {}
+			disconnect() {}
+		},
 		getSelection: () => document.getSelection(),
 		requestAnimationFrame(callback: FrameRequestCallback) {
 			const id = next++;
@@ -43,7 +47,7 @@ function setup() {
 	const controller = new OverlayController({ store, settings } as unknown as OverlayHost, view);
 	controller.start();
 	return {
-		controller, container, settings, result, store, unsubscribe, win,
+		controller, container, settings, result, store, unsubscribe, win, view,
 		migrate() {
 			win = frames();
 			move();
@@ -61,6 +65,7 @@ it("cancels both frames in the old window and resumes in the destination", async
 		await Promise.resolve();
 		container.dispatchEvent(new MouseEvent("pointermove"));
 	};
+	await Promise.resolve();
 	await queue();
 	expect(win.pending.size).toBe(2);
 	const destination = migrate();
@@ -84,4 +89,80 @@ it("does not schedule pointer frames before loading or while disabled", async ()
 	controller.destroy();
 	await controller.reload();
 	expect(store.get).toHaveBeenCalledOnce();
+});
+
+// Minimal Obsidian DOM extensions used by the actual layer renderer.
+type Options = { cls?: string | string[]; text?: string; attr?: Record<string, string> };
+function createEl(this: Element, tag: string, options: Options = {}) {
+	const el = this.ownerDocument.createElement(tag);
+	if (options.cls) el.className = Array.isArray(options.cls) ? options.cls.join(" ") : options.cls;
+	if (options.text) el.textContent = options.text;
+	for (const [key, value] of Object.entries(options.attr ?? {})) el.setAttribute(key, value);
+	return this.appendChild(el);
+}
+Object.defineProperties(Element.prototype, {
+	doc: { get() { return this.ownerDocument; } },
+	createEl: { value: createEl },
+	createDiv: { value(options: Options) { return createEl.call(this, "div", options); } },
+	createSpan: { value(options: Options) { return createEl.call(this, "span", options); } },
+	createSvg: { value: createEl },
+	setCssProps: { value(props: Record<string, string>) {
+		for (const [key, value] of Object.entries(props)) this.style.setProperty(key, value);
+	} },
+	toggleClass: { value(name: string, force: boolean) { this.classList.toggle(name, force); } },
+	addClass: { value(name: string) { this.classList.add(name); } },
+	removeClass: { value(name: string) { this.classList.remove(name); } },
+	instanceOf: { value(ctor: typeof Element) { return this instanceof ctor; } },
+});
+
+function addPage({ container, result }: ReturnType<typeof setup>, number = 1) {
+	const page = container.createDiv({ cls: "page", attr: { "data-page-number": String(number), "data-loaded": "true" } });
+	page.createDiv({ cls: "canvasWrapper" });
+	result.pages.set(number, [0, 1].map((index) => ({
+		type: "text", rawIndex: index, page: number, pageIndexLabel: index + 1,
+		bbox: { x: 0, y: 0.4 * index, width: 1, height: 0.3 },
+	})));
+	return page;
+}
+
+it("mounts once without measuring when arrows are off and restores a recycled page", async () => {
+	const context = setup();
+	const page = addPage(context);
+	const measure = vi.spyOn(page, "clientWidth", "get");
+	await Promise.resolve();
+	const layer = page.querySelector(".mineru-page-layer")!;
+	expect(layer.querySelectorAll(".mineru-box")).toHaveLength(2);
+	expect(measure).not.toHaveBeenCalled();
+	expect(context.win.pending.size).toBe(0);
+	page.removeAttribute("data-loaded");
+	layer.remove();
+	await Promise.resolve();
+	context.win.flush();
+	await Promise.resolve();
+	expect(page.querySelectorAll(".mineru-page-layer")).toHaveLength(1);
+	expect(context.win.pending.size).toBe(0);
+	context.controller.destroy();
+	expect(page.querySelector(".mineru-page-layer")).toBeNull();
+});
+
+it("defers hidden pages and measures all live pages before mounting arrows", async () => {
+	const context = setup();
+	context.settings.showArrows = true;
+	const pages = [addPage(context), addPage(context, 2)];
+	await Promise.resolve();
+	expect(context.container.querySelector(".mineru-page-layer")).toBeNull();
+	for (const page of pages) {
+		Object.defineProperties(page, {
+			clientHeight: { value: 600 },
+			clientWidth: { get() {
+				expect(context.container.querySelector(".mineru-page-layer")).toBeNull();
+				return 800;
+			} },
+		});
+	}
+	context.controller.setFile(context.view.file);
+	context.win.flush();
+	expect(context.container.querySelectorAll(".mineru-page-layer")).toHaveLength(2);
+	expect(pages[0].querySelector(".mineru-arrows")?.getAttribute("viewBox")).toBe("0 0 1000 750");
+	context.controller.destroy();
 });

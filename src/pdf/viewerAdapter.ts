@@ -18,7 +18,8 @@ const PAGE_SELECTOR = ".page[data-page-number]";
  * after a zoom, when it keeps the old canvas but drops `data-loaded`. Pages
  * far from the viewport are empty and match neither.
  */
-const LIVE_PAGE_SELECTOR = `${PAGE_SELECTOR}:is([data-loaded="true"], :has(> .canvasWrapper))`;
+const LIVE_PAGE_SELECTOR = `${PAGE_SELECTOR}[data-loaded="true"]`;
+const CANVAS_SELECTOR = `${PAGE_SELECTOR} > .canvasWrapper`;
 
 /** The view type of Obsidian's PDF view. */
 export const PDF_VIEW_TYPE = "pdf";
@@ -30,7 +31,11 @@ export const PDF_VIEW_TYPE = "pdf";
  * be put back (see `OverlayController`).
  */
 export function findLivePages(container: HTMLElement): HTMLElement[] {
-	return Array.from(container.querySelectorAll<HTMLElement>(LIVE_PAGE_SELECTOR));
+	const pages = new Set(container.querySelectorAll<HTMLElement>(LIVE_PAGE_SELECTOR));
+	for (const canvas of container.querySelectorAll<HTMLElement>(CANVAS_SELECTOR)) {
+		if (canvas.parentElement) pages.add(canvas.parentElement);
+	}
+	return [...pages];
 }
 
 /** The page element an event target lies in, if any. */
@@ -45,10 +50,10 @@ export function getPageNumber(pageEl: HTMLElement): number | null {
 }
 
 /** Height over width of a page as displayed; independent of zoom. */
-export function getPageAspect(pageEl: HTMLElement): number {
+export function getPageAspect(pageEl: HTMLElement): number | null {
 	const width = pageEl.clientWidth;
 	const height = pageEl.clientHeight;
-	return width > 0 && height > 0 ? height / width : 1.294;
+	return width > 0 && height > 0 ? height / width : null;
 }
 
 /** Where our toolbar button goes: the right end of the PDF toolbar. */
