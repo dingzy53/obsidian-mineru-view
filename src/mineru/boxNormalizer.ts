@@ -51,7 +51,7 @@ interface RawSpan {
 }
 
 /** Middle JSON 2.0 visual containers that own exactly one body child. */
-const V2_VISUAL_CONTAINERS = new Set(["image", "table", "chart", "code"]);
+const V2_VISUAL_CONTAINERS = new Set(["image", "table", "chart", "code", "algorithm"]);
 
 /** Middle JSON 2.0 structural containers whose text children become boxes. */
 const V2_STRUCTURE_CONTAINERS = new Set(["list", "index"]);
@@ -75,6 +75,8 @@ const V2_ANNOTATION_TYPES = new Set([
 	"chart_footnote",
 	"code_caption",
 	"code_footnote",
+	"algorithm_caption",
+	"algorithm_footnote",
 ]);
 
 export function normalizeMinerUBoxes(result: unknown): NormalizedBox[] {
@@ -97,6 +99,14 @@ function assignPageIndexLabels(boxes: NormalizedBox[]): NormalizedBox[] {
 		else byPage.set(box.page, [box]);
 	}
 	for (const pageBoxes of byPage.values()) {
+		// A child index can be local even if the body and the parent both
+		// have index zero. Keep the page-level index for crop filenames.
+		const pageIndices = new Set(pageBoxes
+			.filter((box) => !V2_ANNOTATION_TYPES.has(box.type))
+			.map((box) => box.sourceIndex));
+		for (const box of pageBoxes) {
+			if (V2_ANNOTATION_TYPES.has(box.type) && pageIndices.has(box.sourceIndex)) delete box.sourceIndex;
+		}
 		const indexed = pageBoxes.every((box) => typeof box.sourceIndex === "number");
 		const unique = indexed && new Set(pageBoxes.map((box) => box.sourceIndex)).size === pageBoxes.length;
 		pageBoxes.forEach((box, position) => {
@@ -181,14 +191,11 @@ function emitV2VisualContainer(
 	}
 	const children = getV2ChildBlocks(block);
 	const body = children.find((child) => V2_BODY_TYPES.has(rawType(child)));
-	const annotations = children.filter((child) =>
-		V2_ANNOTATION_TYPES.has(rawType(child)),
-	);
 	// Unlike mineru-for-zotero, captions and footnotes are separate boxes
 	// here (they have their own bbox and index in the official layout.pdf),
 	// so the container's content is the body alone.
-	const markdown = body ? getV2BlockText(body).trim() : "";
-	const imagePath = body ? getBlockImagePath(body) : getBlockImagePath(block);
+	const markdown = body ? getV2BlockText(body).trim() : children.length ? "" : getV2BlockText(block).trim();
+	const imagePath = (body ? getBlockImagePath(body) : null) ?? getBlockImagePath(block);
 	const box: NormalizedBox = {
 		rawIndex: boxes.length,
 		sourceIndex: getSourceIndex(block),
@@ -203,18 +210,25 @@ function emitV2VisualContainer(
 		box.imagePath = imagePath;
 	}
 	if (type === "table") {
-		const tableFormats = getV2TableFormats(body, markdown);
+		const tableFormats = getV2TableFormats(body ?? block, markdown);
 		if (tableFormats) {
 			box.tableFormats = tableFormats;
 		}
 	}
-	boxes.push(box);
 	const containerIndex = box.sourceIndex;
 	const bodyIndex = body ? getSourceIndex(body) : undefined;
 	const localChildIndices =
 		typeof containerIndex === "number" && typeof bodyIndex === "number" && bodyIndex !== containerIndex;
-	for (const annotation of annotations) {
-		emitV2LeafBox(annotation, normalizeType(rawType(annotation)), pageNumber, boxes, localChildIndices);
+	// In particular a table caption can precede the body. Preserve that
+	// order when source indices are local and labels fall back to position.
+	if (!body) boxes.push(box);
+	for (const child of children) {
+		if (child === body) {
+			box.rawIndex = boxes.length;
+			boxes.push(box);
+		} else if (V2_ANNOTATION_TYPES.has(rawType(child))) {
+			emitV2LeafBox(child, normalizeType(rawType(child)), pageNumber, boxes, localChildIndices);
+		}
 	}
 }
 
@@ -312,24 +326,24 @@ function getV2BlockText(block: V2Block): string {
 }
 
 function joinInlineSpans(spans: RawSpan[]): string {
-	return spans
-		.map((span) => {
-			const type = String(span.type ?? "").toLowerCase();
-			const content = span.content ?? span.text ?? "";
-			if (type === "hyperlink" || Array.isArray(content)) {
-				return Array.isArray(content)
-					? joinInlineSpans(content as RawSpan[])
-					: "";
-			}
-			if (type === "equation_inline") {
-				return `$${String(content)}$`;
-			}
-			if (type === "code_inline") {
-				return `\`${String(content)}\``;
-			}
-			return String(content);
-		})
-		.join("");
+	let text = "";
+	let afterMath = false;
+	for (const span of spans) {
+		if (!span || typeof span !== "object") continue;
+		const type = String(span.type ?? "").toLowerCase();
+		const content = span.content ?? span.text ?? "";
+		const value = Array.isArray(content)
+			? joinInlineSpans(content as RawSpan[])
+			: typeof content === "string" ? content : "";
+		if (!value) continue;
+		const math = isInlineEquationType(type);
+		if ((math && /[\p{L}\p{N}$]$/u.test(text)) || (afterMath && /^[\p{L}\p{N}]/u.test(value))) text += " ";
+		if (math) text += `$${value.trim()}$`;
+		else if (type === "code_inline") text += `\`${value}\``;
+		else text += value;
+		afterMath = math;
+	}
+	return text;
 }
 
 // ── Legacy (pdf_info / para_blocks / layout_dets) ───────────────────
