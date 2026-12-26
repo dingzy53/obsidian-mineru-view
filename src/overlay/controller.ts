@@ -87,6 +87,7 @@ export class OverlayController {
 		// Moving the tab to another window re-parents the view; the observer
 		// and animation frames belong to the old window.
 		this.stopMigrationWatch = this.container.onWindowMigrated(() => {
+			this.cancelFrames();
 			this.observe();
 			this.refresh();
 		});
@@ -135,13 +136,18 @@ export class OverlayController {
 		this.observer = null;
 		this.stopMigrationWatch?.();
 		this.stopMigrationWatch = null;
-		if (this.frame) this.frame.win.cancelAnimationFrame(this.frame.id);
-		this.frame = null;
+		this.cancelFrames();
 		this.pointerListeners.abort();
-		if (this.pointerFrame) this.pointerFrame.win.cancelAnimationFrame(this.pointerFrame.id);
-		this.pointerFrame = null;
 		this.removeLayers();
 		removeToolbarButton(this.container);
+	}
+
+	private cancelFrames(): void {
+		if (this.frame) this.frame.win.cancelAnimationFrame(this.frame.id);
+		this.frame = null;
+		if (this.pointerFrame) this.pointerFrame.win.cancelAnimationFrame(this.pointerFrame.id);
+		this.pointerFrame = null;
+		this.pointer = null;
 	}
 
 	private observe(): void {
@@ -164,7 +170,10 @@ export class OverlayController {
 	private listen(): void {
 		const signal = this.pointerListeners.signal;
 		this.container.addEventListener("pointermove", (event) => this.onPointerMove(event), { signal });
-		this.container.addEventListener("pointerleave", () => this.setHovered(null), { signal });
+		this.container.addEventListener("pointerleave", () => {
+			this.pointer = null;
+			this.setHovered(null);
+		}, { signal });
 		// Capture, so the menu of a box replaces the viewer's own on that click.
 		this.container.addEventListener("contextmenu", (event) => this.onContextMenu(event), { signal, capture: true });
 	}
@@ -247,12 +256,14 @@ export class OverlayController {
 
 	/** Hover highlight, at most once per frame. */
 	private onPointerMove(event: PointerEvent): void {
+		if (this.destroyed || !this.result || this.mode === "off") return;
 		this.pointer = { target: event.target, clientX: event.clientX, clientY: event.clientY };
 		if (this.pointerFrame) return;
 		const win = this.container.win;
 		const id = win.requestAnimationFrame(() => {
 			this.pointerFrame = null;
 			const at = this.pointer;
+			this.pointer = null;
 			const hit = at ? this.boxAt(at) : null;
 			this.setHovered(hit ? findBoxElement(hit.layer, hit.box.rawIndex) : null);
 		});
