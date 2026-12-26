@@ -33,26 +33,31 @@
 	background-color: rgba(var(--mineru-box-rgb), var(--mineru-fill-alpha));
 }
 
-.mineru-box.mineru-is-hovered {
+.mineru-box.mineru-is-hovered,
+.mineru-box:focus-within {
 	border-width: 2px;
 	background-color: rgba(var(--mineru-box-rgb), calc(var(--mineru-fill-alpha) + 0.15));
 	z-index: 1;
 }
 
 /* Hover mode: boxes are there, and show only under the pointer. */
-.mineru-mode-hover .mineru-box:not(.mineru-is-hovered) {
+.mineru-mode-hover .mineru-box:not(.mineru-is-hovered, :focus-within) {
 	border-color: transparent;
 	background-color: transparent;
 }
 
-.mineru-mode-hover .mineru-box:not(.mineru-is-hovered) .mineru-box-index,
+.mineru-mode-hover .mineru-box:not(.mineru-is-hovered, :focus-within) .mineru-box-index {
+	opacity: 0;
+	pointer-events: none;
+}
+
 .mineru-mode-hover .mineru-arrows {
 	display: none;
 }
 
 /* ── Reading-order number and type label ────────────────────────────── */
 
-.mineru-box-index,
+.mineru-page-layer .mineru-box button.mineru-box-index,
 .mineru-box-label {
 	position: absolute;
 	padding: 0 4px;
@@ -66,8 +71,11 @@
 	pointer-events: none;
 }
 
-/* Outside the box, on its right edge, so it never covers the content. A click opens the box's menu. */
-.mineru-box-index {
+/* Keep the number outside the text unless it would fall off the page. */
+.mineru-box button.mineru-box-index {
+	height: auto;
+	border: none;
+	box-shadow: none;
 	pointer-events: auto;
 	cursor: var(--cursor);
 	top: -1px;
@@ -77,7 +85,18 @@
 	border-radius: 0 3px 3px 0;
 }
 
-.mineru-hide-badges .mineru-box-index {
+.mineru-box .mineru-box-index.mineru-inset-badge {
+	left: auto;
+	right: -1px;
+	border-radius: 0 0 0 3px;
+}
+
+.mineru-box button.mineru-box-index:focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: 2px;
+}
+
+.mineru-hide-badges .mineru-box .mineru-box-index {
 	display: none;
 }
 
@@ -88,7 +107,8 @@
 	border-radius: 3px 3px 0 0;
 }
 
-.mineru-box.mineru-is-hovered .mineru-box-label {
+.mineru-box.mineru-is-hovered .mineru-box-label,
+.mineru-box:focus-within .mineru-box-label {
 	display: block;
 }
 

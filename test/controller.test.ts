@@ -4,7 +4,7 @@ import type { FileView } from "obsidian";
 import { OverlayController, type OverlayHost } from "../src/overlay/controller";
 import { DEFAULT_SETTINGS } from "../src/settingsModel";
 
-vi.mock("obsidian", () => ({}));
+vi.mock("obsidian", () => ({ setIcon: vi.fn(), setTooltip: vi.fn() }));
 const openMenu = vi.hoisted(() => vi.fn());
 vi.mock("../src/copy/boxMenu", () => ({ openBoxMenu: openMenu }));
 
@@ -224,4 +224,29 @@ it("preserves existing box elements across display-only changes", async () => {
 	context.controller.setMode("off");
 	expect(page.querySelector(".mineru-box")).toBeNull();
 	context.controller.destroy();
+});
+
+it("uses a toolbar button and one keyboard stop per page, in reading order", async () => {
+	const context = setup();
+	context.container.createDiv({ cls: "pdf-toolbar" });
+	const page = addPage(context);
+	context.result.pages.get(1).reverse();
+	await Promise.resolve();
+	const toolbar = context.container.querySelector<HTMLButtonElement>("button[data-mineru-toolbar-button]")!;
+	expect(toolbar.getAttribute("aria-label")).toContain("all boxes");
+	toolbar.click();
+	expect(context.controller.mode).toBe("hover");
+	const buttons = [...page.querySelectorAll<HTMLButtonElement>("button.mineru-box-index")];
+	const first = buttons.find((el) => el.textContent === "1")!;
+	const second = buttons.find((el) => el.textContent === "2")!;
+	expect([first.tabIndex, second.tabIndex]).toEqual([0, -1]);
+	expect(first.getAttribute("aria-label")).toContain("Text 1 on page 1");
+	first.focus();
+	first.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+	expect(document.activeElement).toBe(second);
+	expect([first.tabIndex, second.tabIndex]).toEqual([-1, 0]);
+	second.click();
+	expect(openMenu).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ pageIndexLabel: 2 }), expect.anything());
+	context.controller.destroy();
+	expect(context.container.querySelector("[data-mineru-toolbar-button]")).toBeNull();
 });

@@ -86,7 +86,13 @@ export function openBoxMenu(context: BoxMenuContext, box: NormalizedBox, event: 
 		"Page embed",
 	);
 
-	menu.showAtMouseEvent(event);
+	if (event.type === "click" && event.detail === 0 && event.target && (event.target as Node).instanceOf(Element)) {
+		const button = event.target as Element;
+		const { left, bottom } = button.getBoundingClientRect();
+		menu.showAtPosition({ x: left, y: bottom }, button.doc);
+	} else {
+		menu.showAtMouseEvent(event);
+	}
 }
 
 async function copyToClipboard(win: Window, text: () => string | Promise<string>, what: string): Promise<void> {
