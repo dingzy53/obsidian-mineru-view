@@ -19,16 +19,10 @@ export function groupBoxesByPage(boxes: NormalizedBox[]): Map<number, Normalized
 
 /** The boxes of one page worth drawing. */
 export function getRenderablePageBoxes(boxes: NormalizedBox[]): NormalizedBox[] {
-	return boxes.filter((box) => !isStructuralReferenceContainerBox(box, boxes));
-}
-
-/** Whether a list box is merely a structural wrapper around reference boxes. */
-function isStructuralReferenceContainerBox(box: NormalizedBox, boxes: NormalizedBox[]): boolean {
-	return (
-		normalizeBoxType(box.type) === "list" &&
-		boxes.some(
-			(candidate) => candidate !== box && isReferenceBoxType(candidate.type) && containsBox(box, candidate),
-		)
+	const refs = boxes.filter((box) => isReferenceBoxType(box.type));
+	if (!refs.length) return boxes;
+	return boxes.filter((box) =>
+		normalizeBoxType(box.type) !== "list" || !refs.some((reference) => containsBox(box, reference)),
 	);
 }
 
@@ -127,7 +121,7 @@ const TYPE_LABELS: Record<string, string> = {
 /** A display label for a box type; unknown types show as they are. */
 export function formatBoxTypeLabel(type: string): string {
 	const normalized = normalizeBoxType(type);
-	return TYPE_LABELS[normalized] ?? normalized;
+	return Object.hasOwn(TYPE_LABELS, normalized) ? TYPE_LABELS[normalized] : normalized;
 }
 
 export function isReferenceBoxType(type: string): boolean {

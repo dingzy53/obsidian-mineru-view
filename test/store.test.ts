@@ -74,3 +74,34 @@ it("distinguishes missing, excluded, malformed, unsupported and empty layouts", 
 	content.set(file, JSON.stringify({ schema: "docvortex.middle", pages: [] }));
 	expect(await message()).toContain("No layout boxes");
 });
+
+it("shares pending loads, then reads fresh exports after invalidation or reload", async () => {
+	const { pdf, add, store, read, content } = setup(" paper ");
+	const file = add("auto/paper_middle.json", valid);
+	const first = store.get(pdf);
+	expect(store.get(pdf)).toBe(first);
+	expect((await first).result?.types).toEqual(["image"]);
+	expect(store.invalidatePath("Elsewhere/ paper /a")).toBeNull();
+	expect(store.get(pdf)).toBe(first);
+	content.set(file, valid.replace('"image"', '"formula"'));
+	expect(store.invalidatePath(file.path)).toBe("MinerU/ paper ");
+	expect((await store.get(pdf)).result?.counts.get("formula")).toBe(1);
+	expect(store.invalidatePath("MinerU")).toBe("*");
+	await store.get(pdf);
+	store.clear();
+	await store.get(pdf);
+	expect(read).toHaveBeenCalledTimes(4);
+});
+
+it("evicts old results while keeping recently requested layouts", async () => {
+	const { pdf, add, store, read } = setup();
+	add("middle_json.json", valid);
+	const first = store.get(pdf);
+	for (let index = 0; index < 40; index++) {
+		await store.get({ basename: `other-${index}` } as TFile);
+		expect(store.get(pdf)).toBe(first);
+	}
+	for (let index = 0; index < 16; index++) await store.get({ basename: `new-${index}` } as TFile);
+	expect(store.get(pdf)).not.toBe(first);
+	expect(read).toHaveBeenCalledTimes(2);
+});

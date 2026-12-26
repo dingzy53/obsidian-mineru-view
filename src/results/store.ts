@@ -2,7 +2,7 @@ import { TFile, TFolder, normalizePath, type App } from "obsidian";
 import { normalizeMinerUBoxes } from "../mineru/boxNormalizer";
 import type { NormalizedBox } from "../mineru/domain";
 import { isMiddleJson, orderJsonCandidates } from "../mineru/selectRawJson";
-import { getRenderablePageBoxes, groupBoxesByPage, listBoxTypes } from "../overlay/boxes";
+import { getRenderablePageBoxes, groupBoxesByPage } from "../overlay/boxes";
 import { candidateBoxImagePaths, resultFolderFor, resultFolderOfPath, resultImagePath } from "./paths";
 
 /** A PDF's MinerU layout, ready to draw. */
@@ -22,6 +22,7 @@ export interface MinerUResult {
 export type ResultLookup = { result: MinerUResult } | { result: null; message: string };
 
 // Search only known CLI output folders. The flat vault layout always wins.
+const CACHE_LIMIT = 16;
 const CLI_FOLDERS = ["auto", "vlm", "hybrid_auto", "ocr", "txt", "hybrid_ocr"];
 
 /**
@@ -51,8 +52,11 @@ export class ResultStore {
 				console.error(`MinerU: could not read the result in "${folder}"`, error);
 				return { result: null, message: `Could not read the MinerU result in "${folder}".` };
 			});
-			this.cache.set(folder, result);
+		} else {
+			this.cache.delete(folder);
 		}
+		this.cache.set(folder, result);
+		if (this.cache.size > CACHE_LIMIT) this.cache.delete(this.cache.keys().next().value!);
 		return result;
 	}
 
@@ -62,8 +66,9 @@ export class ResultStore {
 	 */
 	invalidatePath(path: string): string | null {
 		const root = normalizePath(this.getRoot());
-		const folder = resultFolderOfPath(this.getRoot(), path);
-		if (folder === null) return null;
+		const affected = resultFolderOfPath(this.getRoot(), path);
+		if (affected === null) return null;
+		const folder = normalizePath(affected);
 		if (folder === root) {
 			this.cache.clear();
 			return "*";
@@ -115,11 +120,13 @@ export class ResultStore {
 						continue;
 					}
 					const pages = groupBoxesByPage(boxes);
-					for (const [page, pageBoxes] of pages) pages.set(page, getRenderablePageBoxes(pageBoxes));
-					const drawn = [...pages.values()].flat();
 					const counts = new Map<string, number>();
-					for (const box of drawn) counts.set(box.type, (counts.get(box.type) ?? 0) + 1);
-					return { result: { folder: directory.path, jsonPath: file.path, pages, types: listBoxTypes(drawn), counts } };
+					for (const [page, pageBoxes] of pages) {
+						const drawn = getRenderablePageBoxes(pageBoxes);
+						pages.set(page, drawn);
+						for (const box of drawn) counts.set(box.type, (counts.get(box.type) ?? 0) + 1);
+					}
+					return { result: { folder: directory.path, jsonPath: file.path, pages, types: [...counts.keys()], counts } };
 				} catch {
 					problem ??= `Could not read or parse "${file.path}". Check that the export finished.`;
 				}
