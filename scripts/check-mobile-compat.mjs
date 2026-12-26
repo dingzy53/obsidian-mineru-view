@@ -5,10 +5,7 @@ import path from 'node:path';
 const manifestPath = path.resolve('manifest.json');
 const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
 
-if (manifest.isDesktopOnly === true) {
-	console.log('Skipping mobile bundle check (manifest.json has isDesktopOnly: true).');
-	process.exit(0);
-}
+// Even on desktop, MinerU View promises a browser-only bundle.
 
 const bundlePath = path.resolve('main.js');
 if (!existsSync(bundlePath)) {
@@ -38,13 +35,13 @@ for (const pattern of [requirePattern, importPattern]) {
 
 if (violations.size > 0) {
 	console.error(
-		`Mobile compatibility check failed for "${manifest.id ?? 'plugin'}" (isDesktopOnly: false).\n` +
+		`Mobile compatibility check failed for "${manifest.id ?? 'plugin'}".\n` +
 			`Found desktop-only runtime imports in main.js:\n` +
 			Array.from(violations)
 				.sort()
 				.map((m) => `  - ${m}`)
 				.join('\n') +
-			`\nRemove Node/Electron imports or set "isDesktopOnly": true in manifest.json.`,
+			`\nRemove Node/Electron imports.`,
 	);
 	process.exit(1);
 }

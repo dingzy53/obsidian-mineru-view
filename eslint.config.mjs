@@ -24,10 +24,14 @@ export default tseslint.config(
 		files: ["src/**/*.ts"],
 		plugins: { obsidianmd },
 		rules: {
+			"no-restricted-globals": ["error", "fetch", "XMLHttpRequest", "WebSocket", "EventSource"],
 			"obsidianmd/no-nodejs-modules": ["error", { isDesktopOnly: false }],
 			"@typescript-eslint/no-restricted-imports": [
 				"error",
-				{ patterns: [{ group: ["electron"], message: "No Electron APIs (AGENTS.md rule 2)." }] },
+				{
+					paths: [{ name: "obsidian", importNames: ["request", "requestUrl"], message: "No network requests in v1." }],
+					patterns: [{ group: ["electron"], message: "No Electron APIs (AGENTS.md rule 2)." }],
+				},
 			],
 		},
 	},

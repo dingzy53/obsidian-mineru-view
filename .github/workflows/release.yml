@@ -37,7 +37,12 @@ jobs:
               exit 1
             fi
           done
-          node -e "const v=require('./versions.json'); if (!v['$tag']) { console.error('::error::versions.json has no entry for $tag'); process.exit(1) }"
+          node -e '
+            const { version, minAppVersion } = require("./manifest.json");
+            if (require("./versions.json")[version] !== minAppVersion) {
+              throw new Error("Minimum Obsidian version differs in versions.json");
+            }
+          '
 
       - name: Install dependencies
         run: npm ci
@@ -50,6 +55,8 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - run: npm run check:mobile
 
       # Attestations are not available to private repositories on a personal plan.
       - name: Attest build provenance
