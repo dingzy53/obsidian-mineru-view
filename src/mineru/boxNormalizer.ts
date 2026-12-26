@@ -655,7 +655,6 @@ function safeDecodeUri(value: string): string {
 
 function normalizeImagePath(path: unknown): string | null {
 	const value = String(path ?? "")
-		.trim()
 		.replace(/\\/g, "/");
 	if (
 		!value ||

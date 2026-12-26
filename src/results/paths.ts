@@ -16,6 +16,11 @@ export function cleanFolderPath(value: string): string {
 		.join("/");
 }
 
+// Vault names can include significant spaces. Only normalize separators.
+function vaultPath(value: string): string {
+	return value.replace(/\\/g, "/").split("/").filter((part) => part && part !== ".").join("/");
+}
+
 export type ResultsFolderCheck =
 	| { ok: true; path: string }
 	| { ok: false; error: string };
@@ -23,6 +28,9 @@ export type ResultsFolderCheck =
 /** Checks whether a results root path is valid and inside the visible vault. */
 export function checkResultsFolder(value: unknown, configDir?: string): ResultsFolderCheck {
 	if (typeof value !== "string") return { ok: false, error: "Results folder must be a path." };
+	if (/^(?:[a-z]:|[/\\])/i.test(value.trimStart())) {
+		return { ok: false, error: "Use a path relative to the vault." };
+	}
 	const rawSegments = value
 		.replace(/\\/g, "/")
 		.split("/")
@@ -67,7 +75,7 @@ export function resultFolderFor(root: string, pdfBasename: string): string {
  */
 export function resultFolderOfPath(root: string, changedPath: string): string | null {
 	const cleanedRoot = cleanFolderPath(root);
-	const path = cleanFolderPath(changedPath);
+	const path = vaultPath(changedPath);
 	if (cleanedRoot) {
 		if (path === cleanedRoot) return cleanedRoot;
 		if (!path.startsWith(`${cleanedRoot}/`)) return null;
@@ -80,7 +88,7 @@ export function resultFolderOfPath(root: string, changedPath: string): string | 
 
 /** Vault path of a result's image, e.g. `MinerU/paper/images/page_2_image_0.jpg`. */
 export function resultImagePath(resultFolder: string, imagePath: string): string {
-	return `${resultFolder}/${cleanFolderPath(imagePath)}`;
+	return `${resultFolder}/${vaultPath(imagePath)}`;
 }
 
 /** Box types MinerU crops into `images/page_{page_idx}_{type}_{index}.*`. */
@@ -89,6 +97,17 @@ const CROPPED_TYPES: Readonly<Record<string, readonly string[]>> = {
 	figure: ["figure", "image"],
 	table: ["table"],
 	chart: ["chart"],
+	image_body: ["image"],
+	table_body: ["table"],
+	chart_body: ["chart"],
+	equation: ["equation", "formula"],
+	interline_equation: ["equation", "formula"],
+	equation_interline: ["equation", "formula"],
+	formula: ["formula", "equation"],
+	code: ["code"],
+	code_body: ["code"],
+	algorithm: ["algorithm", "code"],
+	algorithm_body: ["algorithm", "code"],
 };
 
 const IMAGE_EXTENSIONS = ["jpg", "png", "jpeg", "webp"] as const;
@@ -111,13 +130,13 @@ export function candidateBoxImagePaths(box: {
 		if (path && !candidates.includes(path)) candidates.push(path);
 	};
 
-	const own = box.imagePath ? cleanFolderPath(box.imagePath) : "";
+	const own = box.imagePath && !/^(?:[a-z]+:|[/\\])/i.test(box.imagePath) ? vaultPath(box.imagePath) : "";
 	if (own && !own.split("/").includes("..")) {
 		add(own);
 		if (!own.startsWith("images/")) add(`images/${own}`);
 	}
 
-	const types = CROPPED_TYPES[box.type];
+	const types = Object.hasOwn(CROPPED_TYPES, box.type) ? CROPPED_TYPES[box.type] : undefined;
 	const index = box.sourceIndex;
 	if (types && typeof index === "number" && Number.isInteger(index) && index >= 0 && Number.isInteger(box.page) && box.page >= 1) {
 		for (const type of types) {
