@@ -1,0 +1,12 @@
+{
+	"schema": "docvortex.middle.2.0",
+	"pages": [
+		{
+			"page_idx": 0,
+			"blocks": [
+				{ "type": "doc_title", "index": 0, "bbox": [0.115, 0.1, 0.32, 0.14], "content": "Layout test" },
+				{ "type": "text", "index": 1, "bbox": [0.115, 0.21, 0.43, 0.24], "content": "Overlay text stays selectable." }
+			]
+		}
+	]
+}
