@@ -11,57 +11,83 @@ interface PdfDocumentLike {
 	getPage(pageNumber: number): Promise<{ view: number[] }>;
 }
 
+interface PendingDocument {
+	document: Promise<PdfDocumentLike>;
+	task?: ReturnType<PdfJsLike["getDocument"]>;
+	readers: number;
+}
+
 /**
- * Page view boxes in PDF points, needed only to turn a box into the `rect` of
- * a PDF link. Read with the official `loadPdfJs()` from the file's bytes, so
- * no viewer internals are involved. That loads a second copy of the document,
- * so it happens lazily on the first copy and is kept until the file changes
- * or {@link destroy}.
+ * Use loadPdfJs on vault bytes only while copying. Concurrent callers share
+ * a load of the same file. Keep only the small view boxes between copies.
  */
 export class PageGeometry {
-	private loading: { key: string; task: Promise<LoadedDocument> } | null = null;
+	private readonly pending = new Map<string, PendingDocument>();
 	private readonly views = new Map<string, PdfBox>();
+	private destroyed = false;
 
 	constructor(private readonly app: App) {}
 
 	async getPageView(file: TFile, pageNumber: number): Promise<PdfBox> {
-		const key = `${file.path}\n${file.stat.mtime}`;
-		const cached = this.views.get(`${key}\n${pageNumber}`);
+		this.checkActive();
+		const key = `${file.path}\n${file.stat.mtime}\n${file.stat.size}`;
+		const pageKey = `${key}\n${pageNumber}`;
+		const cached = this.views.get(pageKey);
 		if (cached) return cached;
 
-		if (this.loading?.key !== key) {
-			this.destroy();
-			this.loading = { key, task: this.load(file) };
+		let entry = this.pending.get(key);
+		if (!entry) {
+			const created: PendingDocument = {
+				readers: 0,
+				document: this.load(file, (task) => { created.task = task; }),
+			};
+			this.pending.set(key, created);
+			entry = created;
 		}
-		const { document } = await this.loading.task;
-		const page = await document.getPage(pageNumber);
-		const [x1, y1, x2, y2] = page.view;
-		const view: PdfBox = [x1, y1, x2, y2];
-		this.views.set(`${key}\n${pageNumber}`, view);
-		return view;
+		entry.readers++;
+		try {
+			const pdf = await entry.document;
+			this.checkActive();
+			if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > pdf.numPages) {
+				throw new Error(`Layout page ${pageNumber} is outside this PDF (pages 1–${pdf.numPages}). Check the result folder.`);
+			}
+			const { view } = await pdf.getPage(pageNumber);
+			this.checkActive();
+			const [x1, y1, x2, y2] = view;
+			const box: PdfBox = [x1, y1, x2, y2];
+			if (!box.every(Number.isFinite) || x2 <= x1 || y2 <= y1) {
+				throw new Error(`Invalid PDF page dimensions on page ${pageNumber}.`);
+			}
+			this.views.set(pageKey, box);
+			if (this.views.size > 128) this.views.delete(this.views.keys().next().value!);
+			return box;
+		} finally {
+			if (--entry.readers === 0 && this.pending.delete(key)) this.release(entry);
+		}
 	}
 
 	destroy(): void {
-		const loading = this.loading;
-		this.loading = null;
+		this.destroyed = true;
 		this.views.clear();
-		if (loading) {
-			void loading.task.then(
-				(loaded) => loaded.destroy(),
-				() => undefined,
-			);
-		}
+		for (const entry of this.pending.values()) this.release(entry);
+		this.pending.clear();
 	}
 
-	private async load(file: TFile): Promise<LoadedDocument> {
+	private checkActive(): void {
+		if (this.destroyed) throw new Error("MinerU View was disabled.");
+	}
+
+	private release(entry: PendingDocument): void {
+		void entry.task?.destroy().catch((error: unknown) => console.warn("MinerU: PDF cleanup failed", error));
+	}
+
+	private async load(file: TFile, track: (task: ReturnType<PdfJsLike["getDocument"]>) => void): Promise<PdfDocumentLike> {
 		const pdfjs = (await loadPdfJs()) as PdfJsLike;
+		this.checkActive();
 		const data = await this.app.vault.readBinary(file);
+		this.checkActive();
 		const task = pdfjs.getDocument({ data });
-		return { document: await task.promise, destroy: () => task.destroy() };
+		track(task);
+		return task.promise;
 	}
-}
-
-interface LoadedDocument {
-	document: PdfDocumentLike;
-	destroy(): Promise<void>;
 }
