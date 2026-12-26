@@ -75,7 +75,7 @@ why the license is AGPL-3.0.
 - Boxes are normalized 0–1 with the origin at the top left. Link rects are PDF
   user space, y up, rounded: `src/pdf/rect.ts`.
 - A result is found at `<results folder>/<pdf basename>/`; two PDFs with the
-  same basename share it (documented in the README).
+  same basename share it (documented in the README). The store also accepts known CLI output subfolders beneath this folder. Use the JSON's containing folder for images and the PDF's result folder for invalidation.
 
 ## Layout
 
@@ -102,7 +102,7 @@ src/overlay/
   toolbar.ts              the PDF toolbar button
   legend.ts               legend modal with per-type switches
   boxes.ts                grouping, reading order, type labels (pure)
-  boxColors.ts            MinerU's type palette, styles.css generator (pure)
+  boxColors.ts            MinerU's type palette and badge contrast, styles.css generator (pure)
 src/copy/
   boxMenu.ts              the menu of a box
   copyFormatter.ts        formulas and tables as text (pure)
