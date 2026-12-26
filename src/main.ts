@@ -23,16 +23,28 @@ export default class MinerUPlugin extends Plugin implements OverlayHost {
 	private readonly controllers = new Map<FileView, OverlayController>();
 
 	override async onload(): Promise<void> {
-		this.settings = mergeSettings(await this.loadData(), this.app.vault.configDir);
+		// onLayoutReady has no unsubscribe handle. Also guard the asynchronous
+		// load in case the plugin is disabled while the vault is still opening.
+		let active = true;
+		this.register(() => { active = false; });
+		const data: unknown = await this.loadData();
+		if (!active) return;
+		this.settings = mergeSettings(data, this.app.vault.configDir);
 		this.store = new ResultStore(this.app, () => this.settings.resultsFolder);
 		this.geometry = new PageGeometry(this.app);
 		this.register(() => this.geometry.destroy());
-		this.register(() => this.detachAll());
+		this.register(() => {
+			this.flushReloads.cancel();
+			this.pendingReloads.clear();
+			this.detachAll();
+			this.store.clear();
+		});
 
 		this.addSettingTab(new MinerUSettingTab(this.app, this));
 		this.addCommands();
 
 		const scan = debounce(() => this.scanViews(), 50, true);
+		this.register(() => scan.cancel());
 		this.registerEvent(this.app.workspace.on("layout-change", scan));
 		this.registerEvent(this.app.workspace.on("active-leaf-change", scan));
 		this.registerEvent(this.app.workspace.on("file-open", scan));
@@ -45,6 +57,7 @@ export default class MinerUPlugin extends Plugin implements OverlayHost {
 		this.registerEvent(this.app.vault.on("delete", (file) => changed(file)));
 		this.registerEvent(this.app.vault.on("rename", (file, oldPath) => changed(file, oldPath)));
 		this.app.workspace.onLayoutReady(() => {
+			if (!active) return;
 			// Registered once the vault is loaded: before that, "create" fires
 			// for every existing file.
 			this.registerEvent(this.app.vault.on("create", (file) => changed(file)));
@@ -107,6 +120,7 @@ export default class MinerUPlugin extends Plugin implements OverlayHost {
 		}
 		for (const [view, controller] of this.controllers) {
 			if (!open.has(view)) {
+				this.pendingReloads.delete(controller);
 				controller.destroy();
 				this.controllers.delete(view);
 			}
@@ -180,6 +194,7 @@ export default class MinerUPlugin extends Plugin implements OverlayHost {
 		pdfCommand("reload-result", "Reload result", (controller) => {
 			this.store.clear();
 			void controller.reload().then(() => {
+				if (![...this.controllers.values()].includes(controller)) return;
 				new Notice(controller.result ? "MinerU result reloaded." : "No MinerU result found for this PDF.");
 			});
 		});

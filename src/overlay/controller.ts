@@ -102,6 +102,7 @@ export class OverlayController {
 
 	/** Reads the result again (from the store's cache unless it was invalidated). */
 	async reload(): Promise<void> {
+		if (this.destroyed) return;
 		const token = ++this.loadToken;
 		const result = this.file ? await this.host.store.get(this.file) : null;
 		if (this.destroyed || token !== this.loadToken) return;
@@ -127,7 +128,9 @@ export class OverlayController {
 	}
 
 	destroy(): void {
+		if (this.destroyed) return;
 		this.destroyed = true;
+		this.result = null;
 		this.observer?.disconnect();
 		this.observer = null;
 		this.stopMigrationWatch?.();
