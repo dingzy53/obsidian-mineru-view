@@ -52,6 +52,15 @@ describe("formulas", () => {
 		expect(formatBoxForCopy(box({ type: "inline_equation", markdown: "x^2", formula: "x^2" }))).toBe("$x^2$");
 	});
 
+	it("keeps distinct formulas intact and recognizes a literal dollar", () => {
+		const pair = box({ type: "equation", formula: "$a$ + $b$" });
+		expect(formatFormulaBoxForCopy(pair, "without-dollar")).toBe("$a$ + $b$");
+		expect(formatBoxForCopy(pair)).toBe("$a$ + $b$");
+		const money = box({ type: "inline_equation", formula: String.raw`$x + \$5$` });
+		expect(formatFormulaBoxForCopy(money, "without-dollar")).toBe(String.raw`x + \$5`);
+		expect(formatBoxForCopy(box({ type: "equation", formula: "  " }))).toBe("");
+	});
+
 	it("copies text as it is", () => {
 		expect(formatBoxForCopy(box({ markdown: "  Hello $x$ world \n" }))).toBe("Hello $x$ world");
 	});
@@ -113,6 +122,14 @@ describe("table text and formulas", () => {
 		const table = tableBox(String.raw`<td><eq>\|x\|_2</eq></td><td>a|b</td>`);
 		expect(formatTableBoxForCopy(table, "markdown").split("\n")[0]).toBe(String.raw`| $\\\|x\\\|_2$ | a\|b |`);
 		expect(tsvGrid(table)).toEqual([[String.raw`$\|x\|_2$`, "a|b"]]);
+	});
+
+	it("round-trips escaped Markdown pipes without splitting a column", () => {
+		const table = tableBox(String.raw`<td><eq>\|x\|_2</eq></td><td>a|b</td>`);
+		const markdown = formatTableBoxForCopy(table, "markdown");
+		expect(tsvGrid(box({ type: "table", markdown }))).toEqual(tsvGrid(table));
+		const even = box({ type: "table", markdown: String.raw`| a\\| b\|c |` });
+		expect(tsvGrid(even)).toEqual([["a\\\\", "b|c"]]);
 	});
 
 	it("preserves literal private-use characters in prose and math", () => {

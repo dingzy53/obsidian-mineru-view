@@ -25,14 +25,10 @@ export function formatFormulaBoxForCopy(
 	box: NormalizedBox,
 	mode: FormulaCopyMode,
 ): string {
-	const formula = box.formula ?? box.markdown;
-	if (mode === "without-dollar") {
-		return stripOuterDollars(formula);
-	}
-	if (isDisplayFormulaBox(box)) {
-		return `$$\n${stripOuterDollars(formula)}\n$$`;
-	}
-	return formatFormulaForCopy(stripOuterDollars(formula), "with-dollar");
+	const formula = (box.formula || box.markdown).trim();
+	const bare = stripOuterDollars(formula);
+	if (!bare || mode === "without-dollar" || (bare === formula && hasDollarWrappedFormula(formula))) return bare;
+	return isDisplayFormulaBox(box) ? `$$\n${bare}\n$$` : `$${bare}$`;
 }
 
 export function formatFormulaForCopy(
@@ -41,7 +37,7 @@ export function formatFormulaForCopy(
 ): string {
 	const value =
 		mode === "with-dollar" ? stripOuterDollars(formula) : formula.trim();
-	return mode === "with-dollar" ? `$${value}$` : value;
+	return mode === "with-dollar" && value && !hasDollarWrappedFormula(value) ? `$${value}$` : value;
 }
 
 export function formatTableBoxForCopy(
@@ -77,7 +73,7 @@ function isDisplayFormulaBox(box: NormalizedBox): boolean {
 	);
 }
 
-function isInlineFormulaBox(box: NormalizedBox): boolean {
+export function isInlineFormulaBox(box: NormalizedBox): boolean {
 	return ["inline_equation", "equation_inline"].includes(
 		normalizeBoxType(box.type),
 	);
@@ -91,11 +87,16 @@ function hasDollarWrappedFormula(value: string): boolean {
 }
 
 function stripOuterDollars(value: string): string {
-	let stripped = value.trim();
-	while (hasDollarWrappedFormula(stripped)) {
-		stripped = stripped.slice(1, -1).trim();
+	const text = value.trim();
+	if (!hasDollarWrappedFormula(text)) return text;
+	const width = text.length >= 4 && text.startsWith("$$") && text.endsWith("$$") ? 2 : 1;
+	// A dollar inside the pair belongs to a different expression. Skip
+	// escaped characters so a literal \$ inside a formula is allowed.
+	for (let i = width; i < text.length - width; i++) {
+		if (text[i] === "$") return text;
+		if (text[i] === "\\" && ++i === text.length - width) return text;
 	}
-	return stripped;
+	return text.slice(width, -width).trim();
 }
 
 function normalizeBoxType(type: string): string {
@@ -159,10 +160,24 @@ function markdownTableToTsv(value: string): string {
 }
 
 function parseMarkdownTableRow(line: string): string[] {
-	return line
-		.slice(1, -1)
-		.split("|")
-		.map((cell) => cell.trim());
+	const cells: string[] = [];
+	let cell = "";
+	let slashes = 0;
+	for (const char of line.slice(1, -1)) {
+		if (char === "\\") {
+			slashes++;
+			continue;
+		}
+		if (char === "|" && slashes % 2 === 0) {
+			cells.push((cell + "\\".repeat(slashes)).trim());
+			cell = "";
+		} else {
+			cell += "\\".repeat(char === "|" ? (slashes - 1) / 2 : slashes) + char;
+		}
+		slashes = 0;
+	}
+	cells.push((cell + "\\".repeat(slashes)).trim());
+	return cells;
 }
 
 function isMarkdownSeparatorRow(cells: string[]): boolean {
