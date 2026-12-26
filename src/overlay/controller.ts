@@ -2,7 +2,7 @@ import type { App, FileView, TFile } from "obsidian";
 import { openBoxMenu } from "../copy/boxMenu";
 import type { NormalizedBox, OverlayMode } from "../mineru/domain";
 import type { PageGeometry } from "../pdf/pageGeometry";
-import { findLivePages, findPageOf, getPageAspect, getPageNumber } from "../pdf/viewerAdapter";
+import { findLivePages, findPageOf, getPageAspect, getPageNumber, hasViewerMenu } from "../pdf/viewerAdapter";
 import type { MinerUResult, ResultStore } from "../results/store";
 import { nextMode, type MinerUSettings } from "../settingsModel";
 import { findBoxAt } from "./boxes";
@@ -49,6 +49,8 @@ export class OverlayController {
 	resultMessage = "No MinerU result found for this PDF.";
 
 	private file: TFile | null;
+	// Obsidian mutates the same TFile on rename.
+	private loadedPath: string | undefined;
 	private observer: MutationObserver | null = null;
 	private frame: { win: Window; id: number } | null = null;
 	private stopMigrationWatch: (() => void) | null = null;
@@ -69,6 +71,7 @@ export class OverlayController {
 	) {
 		this.mode = host.settings.defaultMode;
 		this.file = view.file;
+		this.loadedPath = view.file?.path;
 	}
 
 	get container(): HTMLElement {
@@ -99,11 +102,15 @@ export class OverlayController {
 
 	/** Called when the view shows another file. */
 	setFile(file: TFile | null): void {
-		if (file?.path === this.file?.path) {
+		if (file === this.file && file?.path === this.loadedPath) {
 			if (this.waitingForSize) this.scheduleSync();
 			return;
 		}
 		this.file = file;
+		this.loadedPath = file?.path;
+		this.result = null;
+		this.resultMessage = "Loading the MinerU result…";
+		this.refresh();
 		void this.reload();
 	}
 
@@ -310,6 +317,7 @@ export class OverlayController {
 	}
 
 	private onContextMenu(event: MouseEvent): void {
+		if (getBoxIndexFromEvent(event) === null && hasViewerMenu(event.target)) return;
 		// Text selected in this view: leave the right-click to the viewer.
 		const selection = this.container.win.getSelection();
 		if (

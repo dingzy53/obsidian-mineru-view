@@ -5,6 +5,8 @@ import { OverlayController, type OverlayHost } from "../src/overlay/controller";
 import { DEFAULT_SETTINGS } from "../src/settingsModel";
 
 vi.mock("obsidian", () => ({}));
+const openMenu = vi.hoisted(() => vi.fn());
+vi.mock("../src/copy/boxMenu", () => ({ openBoxMenu: openMenu }));
 
 function frames() {
 	let next = 1;
@@ -56,7 +58,7 @@ function setup() {
 	};
 }
 
-afterEach(() => { document.body.replaceChildren(); });
+afterEach(() => { document.body.replaceChildren(); vi.clearAllMocks(); });
 
 it("cancels both frames in the old window and resumes in the destination", async () => {
 	const { controller, container, win, unsubscribe, migrate } = setup();
@@ -165,4 +167,44 @@ it("defers hidden pages and measures all live pages before mounting arrows", asy
 	expect(context.container.querySelectorAll(".mineru-page-layer")).toHaveLength(2);
 	expect(pages[0].querySelector(".mineru-arrows")?.getAttribute("viewBox")).toBe("0 0 1000 750");
 	context.controller.destroy();
+});
+
+it("defers links, annotations, highlights and selected text to the viewer", async () => {
+	const context = setup();
+	const page = addPage(context);
+	await Promise.resolve();
+	const layer = page.querySelector<HTMLElement>(".mineru-page-layer")!;
+	vi.spyOn(layer, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 100));
+	const rightClick = (el: Element) => el.dispatchEvent(new MouseEvent("contextmenu", {
+		cancelable: true, bubbles: true, clientX: 5, clientY: 5,
+	}));
+	for (const native of [
+		page.createEl("a").createSpan(), page.createDiv({ cls: "annotationLayer" }).createEl("section"),
+		page.createDiv({ cls: "pdf-highlight" }), page.createDiv({ cls: "pdf-annotation" }),
+	]) expect(rightClick(native)).toBe(true);
+	const text = page.createSpan({ text: "selected text" });
+	const range = document.createRange();
+	range.selectNodeContents(text);
+	document.getSelection()?.addRange(range);
+	expect(rightClick(text)).toBe(true);
+	document.getSelection()?.removeAllRanges();
+	expect(openMenu).not.toHaveBeenCalled();
+	expect(rightClick(text)).toBe(false);
+	expect(openMenu).toHaveBeenCalledOnce();
+	context.controller.destroy();
+});
+
+it("clears stale content synchronously when the same file object is renamed", async () => {
+	const context = setup();
+	const page = addPage(context);
+	await Promise.resolve();
+	expect(page.querySelector(".mineru-page-layer")).not.toBeNull();
+	context.view.file!.path = "renamed.pdf";
+	context.controller.setFile(context.view.file);
+	expect(context.controller.result).toBeNull();
+	expect(page.querySelector(".mineru-page-layer")).toBeNull();
+	expect(context.store.get).toHaveBeenCalledTimes(2);
+	context.controller.destroy();
+	await Promise.resolve();
+	expect(context.controller.result).toBeNull();
 });

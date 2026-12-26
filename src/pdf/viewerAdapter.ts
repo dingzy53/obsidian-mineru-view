@@ -43,6 +43,12 @@ export function findPageOf(target: Element): HTMLElement | null {
 	return target.closest<HTMLElement>(PAGE_SELECTOR);
 }
 
+/** Right-clicks on PDF links and annotations belong to the viewer. */
+export function hasViewerMenu(target: EventTarget | null): boolean {
+	return !!target && (target as Node).instanceOf(Element) &&
+		!!(target as Element).closest("a, .annotationLayer section, .pdf-annotation, .pdf-highlight, button, input, textarea, select");
+}
+
 /** 1-based page number of a page element. */
 export function getPageNumber(pageEl: HTMLElement): number | null {
 	const value = Number.parseInt(pageEl.getAttribute("data-page-number") ?? "", 10);

@@ -55,7 +55,10 @@ export default class MinerUPlugin extends Plugin implements OverlayHost {
 		};
 		this.registerEvent(this.app.vault.on("modify", (file) => changed(file)));
 		this.registerEvent(this.app.vault.on("delete", (file) => changed(file)));
-		this.registerEvent(this.app.vault.on("rename", (file, oldPath) => changed(file, oldPath)));
+		this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+			changed(file, oldPath);
+			scan();
+		}));
 		this.app.workspace.onLayoutReady(() => {
 			if (!active) return;
 			// Registered once the vault is loaded: before that, "create" fires
