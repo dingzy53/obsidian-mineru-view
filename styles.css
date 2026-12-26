@@ -46,11 +46,6 @@
 	background-color: transparent;
 }
 
-.mineru-mode-hover .mineru-box:not(.mineru-is-hovered, :focus-within) .mineru-box-index {
-	opacity: 0;
-	pointer-events: none;
-}
-
 .mineru-mode-hover .mineru-arrows {
 	display: none;
 }
@@ -68,7 +63,6 @@
 	white-space: nowrap;
 	color: var(--mineru-box-fg, #fff);
 	background-color: rgb(var(--mineru-box-rgb));
-	pointer-events: none;
 }
 
 /* Keep the number outside the text unless it would fall off the page. */
@@ -96,11 +90,17 @@
 	outline-offset: 2px;
 }
 
+.mineru-mode-hover .mineru-box:not(.mineru-is-hovered, :focus-within) .mineru-box-index {
+	opacity: 0;
+	pointer-events: none;
+}
+
 .mineru-hide-badges .mineru-box .mineru-box-index {
 	display: none;
 }
 
 .mineru-box-label {
+	pointer-events: none;
 	display: none;
 	bottom: 100%;
 	left: -2px;

@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import type { FileView } from "obsidian";
 import { OverlayController, type OverlayHost } from "../src/overlay/controller";
@@ -249,4 +251,23 @@ it("uses a toolbar button and one keyboard stop per page, in reading order", asy
 	expect(openMenu).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ pageIndexLabel: 2 }), expect.anything());
 	context.controller.destroy();
 	expect(context.container.querySelector("[data-mineru-toolbar-button]")).toBeNull();
+});
+
+it("keeps the live page selectable and only enables pointer events on visible badges", async () => {
+	const styles = document.body.appendChild(document.createElement("style"));
+	styles.textContent = readFileSync(join(__dirname, "..", "styles.css"), "utf8");
+	const context = setup();
+	const page = addPage(context);
+	await Promise.resolve();
+	const layer = page.querySelector(".mineru-page-layer")!;
+	const badge = page.querySelector(".mineru-box-index")!;
+	const label = page.querySelector(".mineru-box-label")!;
+	expect(getComputedStyle(layer).pointerEvents).toBe("none");
+	expect(getComputedStyle(badge).pointerEvents).toBe("auto");
+	expect(getComputedStyle(label).pointerEvents).toBe("none");
+	context.controller.setMode("hover");
+	expect(getComputedStyle(badge).pointerEvents).toBe("none");
+	badge.parentElement!.classList.add("mineru-is-hovered");
+	expect(getComputedStyle(badge).pointerEvents).toBe("auto");
+	context.controller.destroy();
 });
