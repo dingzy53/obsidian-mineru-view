@@ -2,6 +2,7 @@
  * Ported from mineru-for-zotero (src/modules/readerOverlay/render.ts),
  * AGPL-3.0-or-later.
  * Copyright (C) Asianfleet; Copyright (C) 2026 Ding Zheng Yuan.
+ * Modified by Ding Zheng Yuan, 2026.
  */
 import type { NormalizedBox } from "../mineru/domain";
 

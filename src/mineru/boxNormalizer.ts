@@ -1,6 +1,7 @@
 /*
  * Ported from mineru-for-zotero (src/modules/boxNormalizer.ts), AGPL-3.0-or-later.
  * Copyright (C) Asianfleet; Copyright (C) 2026 Ding Zheng Yuan.
+ * Modified by Ding Zheng Yuan, 2026.
  * https://github.com/dingzy53/mineru-for-zotero
  */
 import type { MinerUBoxType, NormalizedBox } from "./domain";

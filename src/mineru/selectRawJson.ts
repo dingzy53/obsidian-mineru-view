@@ -2,6 +2,7 @@
  * Adapted from mineru-for-zotero (src/modules/mineruClient/result.ts,
  * `hasPageBoxData`), AGPL-3.0-or-later.
  * Copyright (C) Asianfleet; Copyright (C) 2026 Ding Zheng Yuan.
+ * Modified by Ding Zheng Yuan, 2026.
  */
 
 /** The preferred file name of MinerU's middle JSON in a result folder. */
