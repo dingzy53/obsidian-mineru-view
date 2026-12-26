@@ -69,7 +69,7 @@ export const BOX_TYPE_COLORS: Record<string, BoxColorTuple> = {
 /** Resolves the official color palette corresponding to the type, falling back to red for unknown types. */
 export function getBoxColorTuple(type: string): BoxColorTuple {
 	const normalized = normalizeColorType(type);
-	return BOX_TYPE_COLORS[normalized] ?? BOX_FALLBACK_COLOR;
+	return Object.hasOwn(BOX_TYPE_COLORS, normalized) ? BOX_TYPE_COLORS[normalized] : BOX_FALLBACK_COLOR;
 }
 
 /** Generates solid border color corresponding to the type. */
@@ -98,6 +98,18 @@ function normalizeColorType(type: string): string {
 		.toLowerCase();
 }
 
+/** Choose whichever of white and black has the higher contrast on the actual CSS color. */
+export function getBoxForeground(type: string): "#fff" | "#000" {
+	const [r, g, b] = toRgbChannels(getBoxColorTuple(type)).map((channel) => {
+		const c = channel / 255;
+		return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+	});
+	const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+	const black = (luminance + 0.05) / 0.05;
+	const white = 1.05 / (luminance + 0.05);
+	return black > white ? "#000" : "#fff";
+}
+
 /**
  * The static rules for `styles.css`: one `--mineru-box-rgb` per type, on both
  * boxes and legend swatches. `test/boxColors.test.ts` checks that styles.css
@@ -114,7 +126,7 @@ export function createBoxTypeColorCss(): string {
 	return [...byColor]
 		.map(([rgb, types]) => {
 			const selector = types.map((type) => `[data-mineru-box-type="${type}"]`).join(",\n");
-			return `${selector} {\n\t--mineru-box-rgb: ${rgb};\n}`;
+			return `${selector} {\n\t--mineru-box-rgb: ${rgb};\n\t--mineru-box-fg: ${getBoxForeground(types[0])};\n}`;
 		})
 		.join("\n");
 }
