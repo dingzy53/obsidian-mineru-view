@@ -4,7 +4,7 @@ import { formatBoxTypeLabel, isFormulaBoxType, isTableBoxType, isVisualBoxType }
 import type { PageGeometry } from "../pdf/pageGeometry";
 import { normalizedBoxToPdfRect } from "../pdf/rect";
 import type { MinerUResult, ResultStore } from "../results/store";
-import { formatBoxForCopy, formatFormulaBoxForCopy, formatTableBoxForCopy } from "./copyFormatter";
+import { createTableFormatter, formatBoxForCopy, formatFormulaBoxForCopy, isInlineFormulaBox } from "./copyFormatter";
 import { buildFileEmbed, buildRegionEmbed, buildRegionLink } from "./links";
 
 export interface BoxMenuContext {
@@ -41,16 +41,21 @@ export function openBoxMenu(context: BoxMenuContext, box: NormalizedBox, event: 
 	};
 
 	if (isFormulaBoxType(box.type)) {
-		copy("Copy formula with $$", "sigma", () => formatFormulaBoxForCopy(box, "with-dollar"), "Formula");
-		copy("Copy formula as LaTeX", "code", () => formatFormulaBoxForCopy(box, "without-dollar"), "LaTeX");
-	} else if (isTableBoxType(box.type)) {
-		for (const { format, title } of TABLE_FORMATS) {
-			if (formatTableBoxForCopy(box, format)) {
-				copy(title, "table", () => formatTableBoxForCopy(box, format), "Table");
-			}
+		const latex = formatFormulaBoxForCopy(box, "without-dollar");
+		if (latex) {
+			const title = isInlineFormulaBox(box) ? "Copy formula with $" : "Copy formula with $$";
+			copy(title, "sigma", () => formatFormulaBoxForCopy(box, "with-dollar"), "Formula");
+			copy("Copy formula as LaTeX", "code", () => latex, "LaTeX");
 		}
-	} else if (!isVisualBoxType(box.type) && formatBoxForCopy(box)) {
-		copy("Copy text", "copy", () => formatBoxForCopy(box), "Text");
+	} else if (isTableBoxType(box.type)) {
+		const formatTable = createTableFormatter(box);
+		for (const { format, title } of TABLE_FORMATS) {
+			const text = formatTable(format);
+			if (text) copy(title, "table", () => text, "Table");
+		}
+	} else if (!isVisualBoxType(box.type)) {
+		const text = formatBoxForCopy(box);
+		if (text) copy("Copy text", "copy", () => text, "Text");
 	}
 
 	menu.addSeparator();

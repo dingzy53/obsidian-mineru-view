@@ -44,26 +44,27 @@ export function formatTableBoxForCopy(
 	box: NormalizedBox,
 	format: TableCopyTextFormat,
 ): string {
-	const value = box.tableFormats?.[format];
-	if (value) {
-		return value.trim();
-	}
+	return createTableFormatter(box)(format);
+}
 
-	const { html, rows } = scanHtmlTable(box.tableFormats?.html?.trim() || box.markdown);
-	if (format === "markdown") {
-		// Middle JSON 2.0 carries tables as HTML only.
-		return html ? htmlTableToMarkdown(parseHtmlTableRows(rows)) : box.markdown.trim();
-	}
-	if (format === "html") {
-		return html;
-	}
-	if (format === "tsv") {
-		return html ? htmlTableToTsv(parseHtmlTableRows(rows)) : markdownTableToTsv(box.markdown);
-	}
-	if (format === "latex") {
-		return htmlTableToLatex(parseHtmlTableRows(rows));
-	}
-	return "";
+/** A menu offers several formats for one table. Parse its merged cells once. */
+export function createTableFormatter(box: NormalizedBox): (format: TableCopyTextFormat) => string {
+	let source: ReturnType<typeof scanHtmlTable> | undefined;
+	let grid: TableCell[][] | undefined;
+	return (format) => {
+		const supplied = box.tableFormats?.[format]?.trim();
+		if (supplied) return supplied;
+		source ??= scanHtmlTable(box.tableFormats?.html?.trim() || box.markdown);
+		if (format === "html") return source.html;
+		if (!source.html) {
+			const markdown = box.tableFormats?.markdown || box.markdown;
+			if (format === "tsv") return markdownTableToTsv(markdown);
+			return format === "markdown" ? markdown.trim() : "";
+		}
+		grid ??= parseHtmlTableRows(source.rows);
+		if (format === "markdown") return htmlTableToMarkdown(grid);
+		return format === "tsv" ? htmlTableToTsv(grid) : htmlTableToLatex(grid);
+	};
 }
 
 function isDisplayFormulaBox(box: NormalizedBox): boolean {
