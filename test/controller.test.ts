@@ -208,3 +208,20 @@ it("clears stale content synchronously when the same file object is renamed", as
 	await Promise.resolve();
 	expect(context.controller.result).toBeNull();
 });
+
+it("preserves existing box elements across display-only changes", async () => {
+	const context = setup();
+	const page = addPage(context);
+	await Promise.resolve();
+	const box = page.querySelector(".mineru-box")!;
+	context.controller.setMode("hover");
+	context.settings.fillOpacity = 0.45;
+	context.settings.showIndexBadges = false;
+	context.controller.refresh(false);
+	const layer = page.querySelector<HTMLElement>(".mineru-mode-hover.mineru-hide-badges")!;
+	expect(layer.style.getPropertyValue("--mineru-fill-alpha")).toBe("0.45");
+	expect(layer.querySelector(".mineru-box")).toBe(box);
+	context.controller.setMode("off");
+	expect(page.querySelector(".mineru-box")).toBeNull();
+	context.controller.destroy();
+});

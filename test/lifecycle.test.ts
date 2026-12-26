@@ -3,7 +3,7 @@ import { FileView, type App, type PluginManifest } from "obsidian";
 import MinerUPlugin from "../src/main";
 
 const overlay = vi.hoisted(() => ({
-	start: vi.fn(), destroy: vi.fn(), reload: vi.fn(), setFile: vi.fn(), resultFolder: "MinerU/paper",
+	start: vi.fn(), destroy: vi.fn(), reload: vi.fn(), refresh: vi.fn(), setFile: vi.fn(), resultFolder: "MinerU/paper",
 }));
 
 vi.mock("../src/overlay/controller", () => ({
@@ -19,6 +19,7 @@ vi.mock("obsidian", () => ({
 		addCommand = vi.fn();
 		addSettingTab = vi.fn();
 		loadData = vi.fn();
+		saveData = vi.fn();
 	},
 	PluginSettingTab: class {},
 	Modal: class {},
@@ -90,5 +91,22 @@ it("forgets a closed view before running queued reloads", async () => {
 	vi.runAllTimers();
 	expect(overlay.destroy).toHaveBeenCalledOnce();
 	expect(overlay.reload).not.toHaveBeenCalled();
+	plugin.unload();
+});
+
+it("applies fast changes immediately but persists the snapshots in order", async () => {
+	const { plugin, events } = setup();
+	await plugin.onload();
+	events.get("ready")!();
+	let finish!: () => void;
+	const save = vi.mocked(plugin.saveData).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+	const first = plugin.updateSettings({ ...plugin.settings, fillOpacity: 0.1 });
+	const second = plugin.updateSettings({ ...plugin.settings, showArrows: true });
+	expect(overlay.refresh.mock.calls).toEqual([[false], [true]]);
+	await Promise.resolve();
+	expect(save).toHaveBeenCalledOnce();
+	finish();
+	await Promise.all([first, second]);
+	expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ fillOpacity: 0.1, showArrows: true }));
 	plugin.unload();
 });

@@ -4,7 +4,7 @@ import { formatBoxTypeLabel, sortByReadingOrder } from "./boxes";
 export const LAYER_CLASS = "mineru-page-layer";
 const BOX_INDEX_ATTR = "data-mineru-box-index";
 
-/** What a page layer looks like; changing any of it rebuilds the layers. */
+/** Page appearance and arrow geometry. */
 export interface LayerOptions {
 	mode: "all" | "hover";
 	showBadges: boolean;
@@ -17,6 +17,13 @@ export interface LayerOptions {
 /** Percentage with at most four decimals, e.g. `12.3457%`. */
 function percent(value: number): string {
 	return `${Number((value * 100).toFixed(4))}%`;
+}
+
+export function applyLayerStyle(layer: HTMLElement, options: Pick<LayerOptions, "mode" | "showBadges" | "fillOpacity">): void {
+	layer.toggleClass("mineru-mode-all", options.mode === "all");
+	layer.toggleClass("mineru-mode-hover", options.mode === "hover");
+	layer.toggleClass("mineru-hide-badges", !options.showBadges);
+	layer.setCssProps({ "--mineru-fill-alpha": String(options.fillOpacity) });
 }
 
 export interface PageLayer {
@@ -35,9 +42,8 @@ export interface PageLayer {
 export function buildPageLayer(pageEl: HTMLElement, boxes: NormalizedBox[], options: LayerOptions): PageLayer {
 	const layer = pageEl.doc.createElement("div");
 	const elements = new Map<number, HTMLElement>();
-	layer.classList.add(LAYER_CLASS, `mineru-mode-${options.mode}`);
-	layer.setCssProps({ "--mineru-fill-alpha": String(options.fillOpacity) });
-	layer.toggleClass("mineru-hide-badges", !options.showBadges);
+	layer.classList.add(LAYER_CLASS);
+	applyLayerStyle(layer, options);
 
 	if (options.showArrows) drawArrows(layer, sortByReadingOrder(boxes), options.aspect);
 

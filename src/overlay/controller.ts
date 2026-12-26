@@ -6,7 +6,7 @@ import { findLivePages, findPageOf, getPageAspect, getPageNumber, hasViewerMenu 
 import type { MinerUResult, ResultStore } from "../results/store";
 import { nextMode, type MinerUSettings } from "../settingsModel";
 import { findBoxAt } from "./boxes";
-import { LAYER_CLASS, buildPageLayer, getBoxIndexFromEvent, type LayerOptions, type PageLayer } from "./render";
+import { LAYER_CLASS, applyLayerStyle, buildPageLayer, getBoxIndexFromEvent, type LayerOptions, type PageLayer } from "./render";
 import { removeToolbarButton, syncToolbarButton } from "./toolbar";
 
 /** Where the pointer is: enough of a mouse event to find the box under it. */
@@ -128,20 +128,28 @@ export class OverlayController {
 	setMode(mode: OverlayMode): void {
 		if (mode === this.mode) return;
 		this.mode = mode;
-		this.refresh();
+		this.refresh(false);
 	}
 
 	cycleMode(): void {
 		this.setMode(nextMode(this.mode));
 	}
 
-	/** Rebuilds every layer; for changes of mode, settings or result. */
-	refresh(): void {
+	/** Only new results, filtering and arrow changes require new box elements. */
+	refresh(rebuild = true): void {
 		if (this.destroyed) return;
 		// This full pass supersedes any scan already queued by the observer.
 		if (this.frame) this.frame.win.cancelAnimationFrame(this.frame.id);
 		this.frame = null;
-		this.removeLayers();
+		const mode = this.mode;
+		if (rebuild) {
+			this.removeLayers();
+		} else if (mode !== "off") {
+			const { showIndexBadges, fillOpacity } = this.host.settings;
+			this.container.querySelectorAll<HTMLElement>(`.${LAYER_CLASS}`).forEach((layer) =>
+				applyLayerStyle(layer, { mode, showBadges: showIndexBadges, fillOpacity }),
+			);
+		}
 		this.sync();
 	}
 

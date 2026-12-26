@@ -22,11 +22,15 @@ export default class MinerUPlugin extends Plugin implements OverlayHost {
 	/** One controller per open PDF view. */
 	private readonly controllers = new Map<FileView, OverlayController>();
 
+	private writes = Promise.resolve();
+	private disabled = false;
+
 	override async onload(): Promise<void> {
 		// onLayoutReady has no unsubscribe handle. Also guard the asynchronous
 		// load in case the plugin is disabled while the vault is still opening.
 		let active = true;
-		this.register(() => { active = false; });
+		this.disabled = false;
+		this.register(() => { active = false; this.disabled = true; });
 		const data: unknown = await this.loadData();
 		if (!active) return;
 		this.settings = mergeSettings(data, this.app.vault.configDir);
@@ -70,15 +74,23 @@ export default class MinerUPlugin extends Plugin implements OverlayHost {
 
 	/** Saves new settings and redraws every overlay. */
 	async updateSettings(next: MinerUSettings): Promise<void> {
-		const folderChanged = next.resultsFolder !== this.settings.resultsFolder;
+		if (this.disabled) return;
+		const previous = this.settings;
 		this.settings = next;
-		await this.saveData(next);
-		if (folderChanged) {
+		this.writes = this.writes.then(() => this.saveData(next)).catch((error: unknown) => {
+			console.error("MinerU: failed to save settings", error);
+			if (!this.disabled) new Notice("MinerU settings could not be saved. Check vault permissions.");
+		});
+		if (next.resultsFolder !== previous.resultsFolder) {
 			this.store.clear();
 			for (const controller of this.controllers.values()) void controller.reload();
 		} else {
-			for (const controller of this.controllers.values()) controller.refresh();
+			const rebuild = previous.showArrows !== next.showArrows ||
+				previous.hiddenTypes.length !== next.hiddenTypes.length ||
+				previous.hiddenTypes.some((type, index) => type !== next.hiddenTypes[index]);
+			for (const controller of this.controllers.values()) controller.refresh(rebuild);
 		}
+		await this.writes;
 	}
 
 	openLegend(controller: OverlayController): void {
