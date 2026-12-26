@@ -310,6 +310,7 @@ export class OverlayController {
 		if (!file || !result) return;
 		event.preventDefault();
 		event.stopPropagation();
-		openBoxMenu({ ...this.host, file, result, win: this.container.win }, box, event);
+		const { app, store, geometry } = this.host;
+		openBoxMenu({ app, store, geometry, file, result, win: this.container.win }, box, event);
 	}
 }

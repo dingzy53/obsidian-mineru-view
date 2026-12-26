@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFileEmbed, buildRegionEmbed, buildRegionLink } from "../src/copy/links";
+import { asAttachmentLink, buildRectSubpath, sanitizeAlias } from "../src/copy/links";
 import { normalizedBoxToPdfRect } from "../src/pdf/rect";
 
 describe("normalizedBoxToPdfRect", () => {
@@ -21,23 +21,20 @@ describe("normalizedBoxToPdfRect", () => {
 	});
 });
 
-describe("link builders", () => {
-	it("builds a region link and embed", () => {
-		expect(buildRegionLink("paper.pdf", 3, [153, 554, 306, 713], "Table p.3")).toBe(
-			"[[paper.pdf#page=3&rect=153,554,306,713|Table p.3]]",
-		);
-		expect(buildRegionEmbed("Papers/paper.pdf", 3, [153, 554, 306, 713])).toBe(
-			"![[Papers/paper.pdf#page=3&rect=153,554,306,713]]",
-		);
+describe("attachment links", () => {
+	it("builds a PDF subpath without changing the coordinate order", () => {
+		expect(buildRectSubpath(3, [153, 554, 306, 713])).toBe("#page=3&rect=153,554,306,713");
 	});
 
 	it("keeps brackets and pipes out of the alias", () => {
-		expect(buildRegionLink("a.pdf", 1, [0, 0, 1, 1], "x|y [z]")).toBe("[[a.pdf#page=1&rect=0,0,1,1|x y z]]");
+		expect(sanitizeAlias("x|y [z]")).toBe("x y z");
 	});
 
-	it("builds an image embed", () => {
-		expect(buildFileEmbed("MinerU/paper/images/page_2_image_0.jpg")).toBe(
-			"![[MinerU/paper/images/page_2_image_0.jpg]]",
-		);
-	});
+	it.each(["[[paper.pdf#page=3]]", "[paper](paper.pdf#page=3)", "[image](images/fig%201.jpg)"])(
+		"handles links and embeds in the vault's preferred syntax for %s", (link) => {
+			expect(asAttachmentLink("!" + link, false)).toBe(link);
+			expect(asAttachmentLink("!" + link, true)).toBe("!" + link);
+			expect(asAttachmentLink(link, true)).toBe("!" + link);
+		},
+	);
 });
