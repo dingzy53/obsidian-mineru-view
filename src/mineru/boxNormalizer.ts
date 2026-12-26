@@ -127,10 +127,12 @@ function isDocumentV2(result: unknown): boolean {
 function normalizeDocumentV2(result: { pages?: V2Page[] }): NormalizedBox[] {
 	const boxes: NormalizedBox[] = [];
 	const pages = Array.isArray(result?.pages) ? result.pages : [];
-	for (const page of pages) {
-		const pageNumber = getPageNumber(page);
+	for (const [position, page] of pages.entries()) {
+		if (!page || typeof page !== "object") continue;
+		const pageNumber = getPageNumber(page, position);
 		const blocks = Array.isArray(page?.blocks) ? page.blocks : [];
 		for (const block of blocks) {
+			if (!block || typeof block !== "object") continue;
 			walkV2Block(block, pageNumber, boxes);
 		}
 	}
@@ -336,9 +338,10 @@ function normalizeLegacy(result: unknown): NormalizedBox[] {
 	const pages = extractPages(result);
 	const boxes: NormalizedBox[] = [];
 
-	for (const page of pages) {
+	for (const [position, page] of pages.entries()) {
+		if (!page || typeof page !== "object") continue;
 		const [width, height] = getPageSize(page);
-		const pageNumber = getPageNumber(page);
+		const pageNumber = getPageNumber(page, position);
 
 		for (const block of getPageBlocks(page)) {
 			const bbox = getBlockBbox(block);
@@ -384,8 +387,9 @@ function normalizeLegacy(result: unknown): NormalizedBox[] {
 }
 
 function extractPages(result: unknown): RawPage[] {
-	const value = result as { pages?: RawPage[]; pdf_info?: RawPage[] };
-	return value.pages ?? value.pdf_info ?? [];
+	const value = result as { pages?: RawPage[]; pdf_info?: RawPage[] } | null;
+	if (Array.isArray(value?.pdf_info)) return value.pdf_info;
+	return Array.isArray(value?.pages) ? value.pages : [];
 }
 
 function getPageSize(page: RawPage): [number, number] {
@@ -398,14 +402,17 @@ function getPageSize(page: RawPage): [number, number] {
 	return [positiveOrOne(width), positiveOrOne(height)];
 }
 
-function getPageNumber(page: RawPage): number {
-	if (Number.isFinite(Number(page.pageNo))) {
-		return Number(page.pageNo);
-	}
-	if (Number.isFinite(Number(page.page_idx))) {
-		return Number(page.page_idx) + 1;
-	}
-	return 1;
+function getPageNumber(page: RawPage, position: number): number {
+	// Some exporters include pageNo even when unset. Only use a valid
+	// one-based page number before falling back to the zero-based index.
+	const read = (value: unknown): number => {
+		if (typeof value === "number") return value;
+		return typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : NaN;
+	};
+	const pageNo = read(page.pageNo);
+	if (Number.isSafeInteger(pageNo) && pageNo > 0) return pageNo;
+	const index = read(page.page_idx);
+	return Number.isSafeInteger(index) && index >= 0 ? index + 1 : position + 1;
 }
 
 function getPageBlocks(page: RawPage): RawBlock[] {
@@ -419,6 +426,7 @@ function getPageBlocks(page: RawPage): RawBlock[] {
 }
 
 function flattenBlock(block: RawBlock): RawBlock[] {
+	if (!block || typeof block !== "object") return [];
 	if (!Array.isArray(block.blocks) || block.blocks.length === 0) {
 		return [block];
 	}
@@ -490,7 +498,7 @@ function getBlockMarkdown(block: RawBlock): string {
 	return String(
 		block.markdown ??
 			block.text ??
-			block.content ??
+			(typeof block.content === "string" ? block.content : undefined) ??
 			block.html ??
 			block.latex ??
 			getLinesText(block) ??
@@ -756,7 +764,7 @@ function isSoftHyphenBreak(text: string, nextLine: string): boolean {
 }
 
 function getSourceIndex(block: RawBlock): number | undefined {
-	return typeof block.index === "number" && Number.isFinite(block.index)
+	return typeof block.index === "number" && Number.isSafeInteger(block.index) && block.index >= 0
 		? block.index
 		: undefined;
 }

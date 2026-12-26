@@ -213,3 +213,22 @@ describe("normalizeMinerUBoxes on legacy pdf_info results", () => {
 		]);
 	});
 });
+
+describe("page metadata", () => {
+	const block = { bbox: [0, 0, 1, 1], type: "text" };
+
+	it.each([null, "", "  ", false, 0, -1, 1.5])("falls back to page_idx for pageNo %j", (pageNo) => {
+		const page = { pageNo, page_idx: 2, blocks: [block] };
+		expect(normalizeMinerUBoxes({ pdf_info: [page] })[0].page).toBe(3);
+		expect(normalizeMinerUBoxes({ schema: "docvortex.middle.2.0", pages: [page] })[0].page).toBe(3);
+	});
+
+	it("uses the page position when neither page number is present", () => {
+		expect(normalizeMinerUBoxes({ pdf_info: [null, { blocks: [null, block] }] })[0].page).toBe(2);
+	});
+
+	it("uses the lines of a legacy block instead of stringifying an array", () => {
+		const blocks = [{ ...block, content: [{}], lines: [{ spans: [{ content: "Hello" }] }] }];
+		expect(normalizeMinerUBoxes({ pdf_info: [{ pageNo: "4", blocks }] })[0]).toMatchObject({ page: 4, markdown: "Hello" });
+	});
+});
