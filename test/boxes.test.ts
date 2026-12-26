@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { normalizeMinerUBoxes } from "../src/mineru/boxNormalizer";
 import {
+	distinctTypeLabels,
 	findBoxAt,
 	formatBoxTypeLabel,
 	getRenderablePageBoxes,
@@ -13,6 +14,11 @@ import { ATTENTION, loadFixture } from "./fixtures";
 const boxes = normalizeMinerUBoxes(loadFixture(ATTENTION));
 
 describe("box helpers", () => {
+	it("disambiguates colliding settings and legend labels", () => {
+		expect([...distinctTypeLabels(["equation", "inline_equation", "table"]).values()])
+			.toEqual(["Formula (equation)", "Formula (inline_equation)", "Table"]);
+	});
+
 	it("groups by page in ascending order", () => {
 		const pages = groupBoxesByPage(boxes);
 		expect([...pages.keys()]).toEqual(Array.from({ length: 15 }, (_, i) => i + 1));

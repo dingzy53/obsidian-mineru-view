@@ -22,6 +22,7 @@ export default class MinerUPlugin extends Plugin implements OverlayHost {
 	/** One controller per open PDF view. */
 	private readonly controllers = new Map<FileView, OverlayController>();
 
+	private legend: LegendModal | null = null;
 	private writes = Promise.resolve();
 	private disabled = false;
 
@@ -40,6 +41,7 @@ export default class MinerUPlugin extends Plugin implements OverlayHost {
 		this.register(() => {
 			this.flushReloads.cancel();
 			this.pendingReloads.clear();
+			this.legend?.close();
 			this.detachAll();
 			this.store.clear();
 		});
@@ -99,15 +101,18 @@ export default class MinerUPlugin extends Plugin implements OverlayHost {
 			new Notice(controller.resultMessage, 8000);
 			return;
 		}
-		new LegendModal(this.app, {
+		this.legend?.close();
+		const legend = new LegendModal(this.app, {
 			title: controller.filePath ?? "",
-			resultFolder: controller.resultFolder,
+			onClose: () => { if (this.legend === legend) this.legend = null; },
 			types: result.types.map((type) => ({ type, count: result.counts.get(type) ?? 0 })),
 			getSettings: () => this.settings,
 			setTypeHidden: (type, hidden) => void this.updateSettings(withTypeHidden(this.settings, type, hidden)),
 			setShowBadges: (value) => void this.updateSettings({ ...this.settings, showIndexBadges: value }),
 			setShowArrows: (value) => void this.updateSettings({ ...this.settings, showArrows: value }),
-		}).open();
+		});
+		this.legend = legend;
+		legend.open();
 	}
 
 	/** Gives every PDF view a controller and drops those of closed views. */

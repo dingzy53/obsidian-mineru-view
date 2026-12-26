@@ -1,6 +1,6 @@
 import { PluginSettingTab, type App, type SettingDefinitionItem } from "obsidian";
 import type MinerUPlugin from "./main";
-import { formatBoxTypeLabel } from "./overlay/boxes";
+import { distinctTypeLabels } from "./overlay/boxes";
 import { checkResultsFolder } from "./results/paths";
 import { MAX_FILL_OPACITY, applySettingChange, readSettingValue } from "./settingsModel";
 
@@ -79,7 +79,7 @@ export class MinerUSettingTab extends PluginSettingTab {
 								.setDesc(
 									hidden.length === 0
 										? "None. Block types are hidden and shown in the legend: right-click the toolbar button of a PDF."
-										: `Hidden: ${hidden.map(formatBoxTypeLabel).join(", ")}.`,
+										: `Hidden: ${[...distinctTypeLabels(hidden).values()].join(", ")}.`,
 								)
 								.addButton((button) =>
 									button

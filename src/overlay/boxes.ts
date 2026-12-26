@@ -110,6 +110,8 @@ const TYPE_LABELS: Record<string, string> = {
 	phonetic: "Phonetic",
 	code: "Code",
 	algorithm: "Algorithm",
+	algorithm_caption: "Algorithm caption",
+	algorithm_footnote: "Algorithm footnote",
 	code_caption: "Code caption",
 	code_body: "Code",
 	code_footnote: "Code footnote",
@@ -122,6 +124,21 @@ const TYPE_LABELS: Record<string, string> = {
 export function formatBoxTypeLabel(type: string): string {
 	const normalized = normalizeBoxType(type);
 	return Object.hasOwn(TYPE_LABELS, normalized) ? TYPE_LABELS[normalized] : normalized;
+}
+
+/** Show the raw type only for otherwise indistinguishable controls. */
+export function distinctTypeLabels(types: string[]): Map<string, string> {
+	const labels = new Map<string, string>();
+	const counts = new Map<string, number>();
+	for (const type of types) {
+		const label = formatBoxTypeLabel(type);
+		labels.set(type, label);
+		counts.set(label, (counts.get(label) ?? 0) + 1);
+	}
+	for (const [type, label] of labels) {
+		if (counts.get(label)! > 1) labels.set(type, `${label} (${type})`);
+	}
+	return labels;
 }
 
 export function isReferenceBoxType(type: string): boolean {

@@ -1,14 +1,12 @@
 import { Modal, Setting, type App } from "obsidian";
 import type { MinerUSettings } from "../settingsModel";
-import { formatBoxTypeLabel } from "./boxes";
+import { distinctTypeLabels } from "./boxes";
 
 export interface LegendContext {
 	/** File name of the PDF. */
 	title: string;
-	/** Where its result is expected, shown when there is none. */
-	resultFolder: string | null;
-	/** Block types of the PDF's result with their box counts; null without a result. */
-	types: Array<{ type: string; count: number }> | null;
+	types: Array<{ type: string; count: number }>;
+	onClose(): void;
 	getSettings(): MinerUSettings;
 	setTypeHidden(type: string, hidden: boolean): void;
 	setShowBadges(value: boolean): void;
@@ -33,15 +31,6 @@ export class LegendModal extends Modal {
 		this.modalEl.addClass("mineru-legend");
 		contentEl.createEl("p", { cls: "mineru-legend-file", text: context.title });
 
-		if (!context.types) {
-			contentEl.createEl("p", {
-				text: context.resultFolder
-					? `No MinerU result found for this PDF. Put its output (with middle_json.json) in "${context.resultFolder}".`
-					: "No MinerU result found for this PDF.",
-			});
-			return;
-		}
-
 		const settings = context.getSettings();
 		new Setting(contentEl)
 			.setName("Reading-order numbers")
@@ -52,9 +41,10 @@ export class LegendModal extends Modal {
 
 		new Setting(contentEl).setName("Block types").setHeading();
 		const hidden = new Set(settings.hiddenTypes);
+		const labels = distinctTypeLabels(context.types.map(({ type }) => type));
 		for (const { type, count } of context.types) {
 			const row = new Setting(contentEl)
-				.setName(formatBoxTypeLabel(type))
+				.setName(labels.get(type)!)
 				.setDesc(count === 1 ? "1 box" : `${count} boxes`)
 				.addToggle((toggle) =>
 					toggle.setValue(!hidden.has(type)).onChange((value) => context.setTypeHidden(type, !value)),
@@ -66,5 +56,6 @@ export class LegendModal extends Modal {
 
 	override onClose(): void {
 		this.contentEl.empty();
+		this.context.onClose();
 	}
 }
