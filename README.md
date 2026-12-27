@@ -21,7 +21,7 @@ This version only **views results you already have**. It does not call the Miner
 - A legend that shows what each color means and hides the block types you do not want to see.
 - Right-click a box, or click its number, to copy:
   - text, headings, captions and references as text (inline formulas as `$…$`);
-  - formulas as `$$…$$` or as plain LaTeX;
+  - formulas with inline (`$…$`) or display (`$$…$$`) delimiters, or as plain LaTeX
   - tables as Markdown, HTML, LaTeX or TSV;
   - figures, charts, tables and formulas as an embed of the picture MinerU exported;
   - a link to the block's region of the PDF, or an embed of its page.
@@ -51,7 +51,8 @@ MinerU/
     markdown.md, structured_content.json    ← ignored
 ```
 
-- **Which file is read.** `middle_json.json` if it is there. Otherwise the first other `.json` in the folder (by name) that is a MinerU middle JSON. `structured_content.json` is never used: it has boxes but not the information needed to place them.
+- The plugin tries `middle_json.json` first, then CLI files ending in `_middle.json`, then other JSON files in name order. It skips `structured_content.json` because that file lacks the information needed to place boxes.
+- **CLI exports** can stay in their original folders. For example, `MinerU/paper/auto/paper_middle.json` and `MinerU/paper/auto/images/` work together. If there is no usable result in `MinerU/paper/`, the plugin checks `auto`, `vlm`, `hybrid_auto`, `ocr`, `txt` and `hybrid_ocr` in that order.
 - **Images are optional.** Without `images/`, boxes still show; figures and tables simply have no "Copy image embed".
 - **Two PDFs with the same name.** Only the file name counts, not the folder, so `a/paper.pdf` and `b/paper.pdf` both use `MinerU/paper/`. Give PDFs distinct names if their results differ.
 - **Changes are picked up.** Adding, replacing, renaming or deleting a result updates open PDFs. There is also a **Reload result** command.
@@ -65,15 +66,16 @@ Open a PDF. If it has a result, its boxes appear and the PDF toolbar shows a lay
 | Switch mode (all → pointer → off) | Click the toolbar button, or run **Cycle layout mode** |
 | Open the legend, hide block types | Right-click the toolbar button, or run **Show layout legend** |
 | Copy from a block | Right-click the block, or click its number |
+| Navigate by keyboard | Tab to the toolbar or a block number. Arrow keys move between numbers on a page. Home and End jump to the first and last. Enter or Space opens the menu on a number. |
 | Toggle arrows | **Toggle reading-order arrows**, or the legend |
 
-A dimmed toolbar button means no result was found for that PDF; click it to see where the plugin looked.
+A dimmed toolbar button means no layout is available. Click it to see which folder or file to check. Use **Reload result** after replacing a partial export.
 
 Commands (no default hotkeys): **Cycle layout mode**, **Show all layout boxes**, **Show the layout box under the pointer**, **Hide layout boxes**, **Toggle reading-order arrows**, **Show layout legend**, **Reload result**.
 
 ### Good to know
 
-- **The PDF stays usable.** Boxes don't take clicks: you can select text and follow links inside them. With text selected, right-click gives the viewer's own menu instead of the block's.
+- **The PDF stays usable.** You can select text and follow links through boxes. Right-clicking selected text, a link, an annotation or a highlight opens the viewer's own menu.
 - **Captions** are their own boxes, separate from their figure or table.
 
 ## Settings
@@ -96,7 +98,7 @@ Commands (no default hotkeys): **Cycle layout mode**, **Show all layout boxes**,
 
 ## Limitations
 
-- **Links to a region** look like `[[paper.pdf#page=6&rect=118,606,493,681|Table p.6]]`. Obsidian opens the PDF at that page. Highlighting the region itself needs a plugin that understands `rect`, such as PDF Companion or PDF++.
+- **Links to a region** follow the vault's link setting. With wikilinks enabled, an example is `[[paper.pdf#page=6&rect=118,606,493,681|Table p.6]]`. Obsidian opens the PDF at that page. Highlighting the region itself needs a plugin that understands `rect`, such as PDF++. The first copy from each page reads the PDF to get its dimensions.
 - **Embeds.** Obsidian's PDF embed shows a whole page and ignores `rect`, so "Copy page embed" gives you the page. For a cropped figure, table or formula use "Copy image embed", which embeds the picture MinerU exported.
 - **Merged table cells.** Markdown and TSV have no merged cells: the text goes in the top-left cell and the other cells stay empty.
 - **Rotated pages** are not supported: boxes are placed for the page as MinerU saw it.
@@ -111,6 +113,8 @@ npm run build        # typecheck + production bundle
 npm test             # unit tests
 npm run lint
 npm run lint:review  # what Obsidian's community scanner checks
+npm run check:mobile # check the bundle for Node and Electron imports
+npm run test:e2e:fast # latest desktop Obsidian with a synthetic PDF
 ```
 
 ### Releasing

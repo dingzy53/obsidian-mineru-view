@@ -213,3 +213,65 @@ describe("normalizeMinerUBoxes on legacy pdf_info results", () => {
 		]);
 	});
 });
+
+describe("page metadata", () => {
+	const block = { bbox: [0, 0, 1, 1], type: "text" };
+
+	it.each([null, "", "  ", false, 0, -1, 1.5])("falls back to page_idx for pageNo %j", (pageNo) => {
+		const page = { pageNo, page_idx: 2, blocks: [block] };
+		expect(normalizeMinerUBoxes({ pdf_info: [page] })[0].page).toBe(3);
+		expect(normalizeMinerUBoxes({ schema: "docvortex.middle.2.0", pages: [page] })[0].page).toBe(3);
+	});
+
+	it("uses the page position when neither page number is present", () => {
+		expect(normalizeMinerUBoxes({ pdf_info: [null, { blocks: [null, block] }] })[0].page).toBe(2);
+	});
+
+	it("uses the lines of a legacy block instead of stringifying an array", () => {
+		const blocks = [{ ...block, content: [{}], lines: [{ spans: [{ content: "Hello" }] }] }];
+		expect(normalizeMinerUBoxes({ pdf_info: [{ pageNo: "4", blocks }] })[0]).toMatchObject({ page: 4, markdown: "Hello" });
+	});
+});
+
+describe("Middle JSON 2.0 containers and spans", () => {
+	const bbox = [0.1, 0.2, 0.9, 0.6];
+	const normalize = (...blocks: unknown[]) =>
+		normalizeMinerUBoxes({ schema: "docvortex.middle.2.0", pages: [{ blocks }] });
+
+	it("reads algorithm bodies and falls back to the parent's image", () => {
+		const algorithm = { type: "algorithm", index: 3, bbox, image_path: "images/algorithm.jpg" };
+		const body = { type: "algorithm_body", bbox, content: "return 1" };
+		expect(normalize({ ...algorithm, content: [body] })[0]).toMatchObject({
+			type: "algorithm", markdown: "return 1", imagePath: "images/algorithm.jpg",
+		});
+		expect(normalize({ ...algorithm, content: [{ ...body, image_path: "images/body.jpg" }] })[0].imagePath)
+			.toBe("images/body.jpg");
+	});
+
+	it("keeps plain and nested hyperlinks and separates words from equations", () => {
+		const content = [
+			{ type: "hyperlink", content: "Example" }, { type: "equation_inline", content: "x" },
+			{ type: "text", content: "and " }, { type: "inline_equation", content: "y" },
+			{ type: "hyperlink", content: [{ type: "text", content: ", see here." }] },
+		];
+		expect(normalize({ type: "text", bbox, content })[0].markdown).toBe("Example $x$ and $y$, see here.");
+	});
+
+	it("keeps captions above the body in reading order with local child indices", () => {
+		const content = [
+			{ type: "table_caption", index: 0, bbox, content: "Title" },
+			{ type: "table_body", index: 1, bbox, content: "<table></table>" },
+		];
+		const boxes = normalize({ type: "table", index: 0, bbox, content }, { type: "text", index: 1, bbox });
+		expect(boxes.map((b) => [b.type, b.rawIndex, b.pageIndexLabel])).toEqual([
+			["table_caption", 0, 1], ["table", 1, 2], ["text", 2, 3],
+		]);
+	});
+
+	it("discards a local caption index colliding with a sibling even when both body indices are zero", () => {
+		const content = [{ type: "image_body", index: 0, bbox }, { type: "image_caption", index: 1, bbox }];
+		const boxes = normalize({ type: "image", index: 0, bbox, content }, { type: "text", index: 1, bbox });
+		expect(boxes.map((b) => b.sourceIndex)).toEqual([0, undefined, 1]);
+		expect(boxes.map((b) => b.pageIndexLabel)).toEqual([1, 2, 3]);
+	});
+});

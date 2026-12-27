@@ -38,7 +38,9 @@ export function syncToolbarButton(container: HTMLElement, state: ToolbarState, h
 
 	let button = host.querySelector<HTMLElement>(`[${BUTTON_ATTR}]`);
 	if (!button) {
-		button = host.createDiv({ cls: ["clickable-icon", "mineru-toolbar-button"], attr: { [BUTTON_ATTR]: "" } });
+		button = host.createEl("button", {
+			cls: ["clickable-icon", "mineru-toolbar-button"], attr: { type: "button", [BUTTON_ATTR]: "" },
+		});
 		button.addEventListener("click", (event) => {
 			event.preventDefault();
 			handlers.onCycle();
@@ -56,12 +58,11 @@ export function syncToolbarButton(container: HTMLElement, state: ToolbarState, h
 	setIcon(button, MODE_ICONS[state.mode]);
 	button.toggleClass("is-active", state.hasResult && state.mode !== "off");
 	button.toggleClass("mineru-no-result", !state.hasResult);
-	setTooltip(
-		button,
-		state.hasResult
-			? `MinerU layout: ${MODE_NAMES[state.mode]} (right-click for the legend)`
-			: "MinerU layout: no result found for this PDF",
-	);
+	const label = state.hasResult
+		? `MinerU layout: ${MODE_NAMES[state.mode]} (right-click for the legend)`
+		: "MinerU layout: no result found for this PDF";
+	button.setAttribute("aria-label", label);
+	setTooltip(button, label);
 }
 
 export function removeToolbarButton(container: HTMLElement): void {

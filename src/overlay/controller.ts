@@ -2,11 +2,11 @@ import type { App, FileView, TFile } from "obsidian";
 import { openBoxMenu } from "../copy/boxMenu";
 import type { NormalizedBox, OverlayMode } from "../mineru/domain";
 import type { PageGeometry } from "../pdf/pageGeometry";
-import { findLivePages, findPageOf, getPageAspect, getPageNumber } from "../pdf/viewerAdapter";
+import { findLivePages, findPageOf, getPageAspect, getPageNumber, hasViewerMenu } from "../pdf/viewerAdapter";
 import type { MinerUResult, ResultStore } from "../results/store";
 import { nextMode, type MinerUSettings } from "../settingsModel";
 import { findBoxAt } from "./boxes";
-import { LAYER_CLASS, buildPageLayer, findBoxElement, getBoxIndexFromEvent, type LayerOptions } from "./render";
+import { LAYER_CLASS, applyLayerStyle, buildPageLayer, getBoxIndexFromEvent, type LayerOptions, type PageLayer } from "./render";
 import { removeToolbarButton, syncToolbarButton } from "./toolbar";
 
 /** Where the pointer is: enough of a mouse event to find the box under it. */
@@ -46,15 +46,20 @@ export class OverlayController {
 	/** Per-view mode; starts from the default in settings. */
 	mode: OverlayMode;
 	result: MinerUResult | null = null;
+	resultMessage = "No MinerU result found for this PDF.";
 
 	private file: TFile | null;
+	// Obsidian mutates the same TFile on rename.
+	private loadedPath: string | undefined;
 	private observer: MutationObserver | null = null;
 	private frame: { win: Window; id: number } | null = null;
 	private stopMigrationWatch: (() => void) | null = null;
 	private loadToken = 0;
 	private destroyed = false;
 	/** The visible boxes of each page layer, for hit-testing. */
-	private readonly layerBoxes = new WeakMap<HTMLElement, NormalizedBox[]>();
+	private readonly layers = new WeakMap<HTMLElement, PageLayer>();
+	private waitingForSize = false;
+	private resize: ResizeObserver | null = null;
 	private readonly pointerListeners = new AbortController();
 	private pointer: PointerAt | null = null;
 	private pointerFrame: { win: Window; id: number } | null = null;
@@ -66,6 +71,7 @@ export class OverlayController {
 	) {
 		this.mode = host.settings.defaultMode;
 		this.file = view.file;
+		this.loadedPath = view.file?.path;
 	}
 
 	get container(): HTMLElement {
@@ -87,6 +93,7 @@ export class OverlayController {
 		// Moving the tab to another window re-parents the view; the observer
 		// and animation frames belong to the old window.
 		this.stopMigrationWatch = this.container.onWindowMigrated(() => {
+			this.cancelFrames();
 			this.observe();
 			this.refresh();
 		});
@@ -95,57 +102,91 @@ export class OverlayController {
 
 	/** Called when the view shows another file. */
 	setFile(file: TFile | null): void {
-		if (file?.path === this.file?.path) return;
+		if (file === this.file && file?.path === this.loadedPath) {
+			if (this.waitingForSize) this.scheduleSync();
+			return;
+		}
 		this.file = file;
+		this.loadedPath = file?.path;
+		this.result = null;
+		this.resultMessage = "Loading the MinerU result…";
+		this.refresh();
 		void this.reload();
 	}
 
 	/** Reads the result again (from the store's cache unless it was invalidated). */
 	async reload(): Promise<void> {
+		if (this.destroyed) return;
 		const token = ++this.loadToken;
-		const result = this.file ? await this.host.store.get(this.file) : null;
+		const lookup = this.file ? await this.host.store.get(this.file) : null;
 		if (this.destroyed || token !== this.loadToken) return;
-		this.result = result;
+		this.result = lookup?.result ?? null;
+		this.resultMessage = lookup && !lookup.result ? lookup.message : "No MinerU result found for this PDF.";
 		this.refresh();
 	}
 
 	setMode(mode: OverlayMode): void {
 		if (mode === this.mode) return;
 		this.mode = mode;
-		this.refresh();
+		this.refresh(false);
 	}
 
 	cycleMode(): void {
 		this.setMode(nextMode(this.mode));
 	}
 
-	/** Rebuilds every layer; for changes of mode, settings or result. */
-	refresh(): void {
+	/** Only new results, filtering and arrow changes require new box elements. */
+	refresh(rebuild = true): void {
 		if (this.destroyed) return;
-		this.removeLayers();
+		// This full pass supersedes any scan already queued by the observer.
+		if (this.frame) this.frame.win.cancelAnimationFrame(this.frame.id);
+		this.frame = null;
+		const mode = this.mode;
+		if (rebuild) {
+			this.removeLayers();
+		} else if (mode !== "off") {
+			const { showIndexBadges, fillOpacity } = this.host.settings;
+			this.container.querySelectorAll<HTMLElement>(`.${LAYER_CLASS}`).forEach((layer) =>
+				applyLayerStyle(layer, { mode, showBadges: showIndexBadges, fillOpacity }),
+			);
+		}
 		this.sync();
 	}
 
 	destroy(): void {
+		if (this.destroyed) return;
 		this.destroyed = true;
+		this.result = null;
 		this.observer?.disconnect();
 		this.observer = null;
+		this.resize?.disconnect();
+		this.resize = null;
 		this.stopMigrationWatch?.();
 		this.stopMigrationWatch = null;
-		if (this.frame) this.frame.win.cancelAnimationFrame(this.frame.id);
-		this.frame = null;
+		this.cancelFrames();
 		this.pointerListeners.abort();
-		if (this.pointerFrame) this.pointerFrame.win.cancelAnimationFrame(this.pointerFrame.id);
-		this.pointerFrame = null;
 		this.removeLayers();
 		removeToolbarButton(this.container);
 	}
 
+	private cancelFrames(): void {
+		if (this.frame) this.frame.win.cancelAnimationFrame(this.frame.id);
+		this.frame = null;
+		if (this.pointerFrame) this.pointerFrame.win.cancelAnimationFrame(this.pointerFrame.id);
+		this.pointerFrame = null;
+		this.pointer = null;
+	}
+
 	private observe(): void {
 		this.observer?.disconnect();
-		const win = this.container.win;
+		const win = this.container.win as Window & typeof globalThis;
+		this.resize?.disconnect();
+		this.resize = new win.ResizeObserver(() => {
+			if (this.waitingForSize) this.scheduleSync();
+		});
+		this.resize.observe(this.container);
 		// The constructor of the element's own window, so it also works in popouts.
-		this.observer = new (win as Window & typeof globalThis).MutationObserver(() => this.scheduleSync());
+		this.observer = new win.MutationObserver(() => this.scheduleSync());
 		this.observer.observe(this.container, {
 			childList: true,
 			subtree: true,
@@ -161,7 +202,10 @@ export class OverlayController {
 	private listen(): void {
 		const signal = this.pointerListeners.signal;
 		this.container.addEventListener("pointermove", (event) => this.onPointerMove(event), { signal });
-		this.container.addEventListener("pointerleave", () => this.setHovered(null), { signal });
+		this.container.addEventListener("pointerleave", () => {
+			this.pointer = null;
+			this.setHovered(null);
+		}, { signal });
 		// Capture, so the menu of a box replaces the viewer's own on that click.
 		this.container.addEventListener("contextmenu", (event) => this.onContextMenu(event), { signal, capture: true });
 	}
@@ -185,10 +229,13 @@ export class OverlayController {
 			{ onCycle: () => this.onToolbarClick(), onLegend: () => this.host.openLegend(this) },
 		);
 
+		this.waitingForSize = false;
+		if (!this.hovered?.isConnected) this.hovered = null;
 		const result = this.result;
 		const mode = this.mode;
 		if (!result || mode === "off") {
 			this.removeLayers();
+			this.observer?.takeRecords();
 			return;
 		}
 
@@ -197,22 +244,34 @@ export class OverlayController {
 			mode,
 			showBadges: settings.showIndexBadges,
 			showArrows: settings.showArrows,
-			hiddenTypes: new Set(settings.hiddenTypes),
 			fillOpacity: settings.fillOpacity,
 		};
+		const hidden = new Set(settings.hiddenTypes);
+		const mounts: { pageEl: HTMLElement; boxes: NormalizedBox[]; aspect: number }[] = [];
+		// Finish all geometry reads before appending any layers. Hidden tabs
+		// are retried when the view becomes visible or its layout changes.
 		for (const pageEl of findLivePages(this.container)) {
 			if (pageEl.querySelector(`:scope > .${LAYER_CLASS}`)) continue;
 			const pageNumber = getPageNumber(pageEl);
 			const boxes = pageNumber === null ? undefined : result.pages.get(pageNumber);
 			if (!boxes || boxes.length === 0) continue;
-			const layer = buildPageLayer(pageEl, boxes, { ...options, aspect: getPageAspect(pageEl) });
-			this.layerBoxes.set(
-				layer,
-				boxes.filter((box) => !options.hiddenTypes.has(box.type)),
-			);
-			// A click on a badge; the listener lives and dies with the layer element.
-			layer.addEventListener("click", (event) => this.onBadgeClick(event));
+			const visible = boxes.filter((box) => !hidden.has(box.type));
+			if (!visible.length) continue;
+			const aspect = options.showArrows && visible.length > 1 ? getPageAspect(pageEl) : 1;
+			if (aspect === null) {
+				this.waitingForSize = true;
+				continue;
+			}
+			mounts.push({ pageEl, boxes: visible, aspect });
 		}
+		for (const { pageEl, boxes, aspect } of mounts) {
+			const page = buildPageLayer(pageEl, boxes, { ...options, aspect });
+			this.layers.set(page.layer, page);
+			page.layer.addEventListener("click", (event) => this.onBadgeClick(event));
+		}
+		// This synchronous pass has reconciled the entire view. Do not
+		// schedule a second frame just to rediscover our own layer writes.
+		this.observer?.takeRecords();
 	}
 
 	private removeLayers(): void {
@@ -227,7 +286,7 @@ export class OverlayController {
 		if (!target || !(target as Node).instanceOf(Element)) return null;
 		const pageEl = findPageOf(target as Element);
 		const layer = pageEl?.querySelector<HTMLElement>(`:scope > .${LAYER_CLASS}`);
-		const boxes = layer ? this.layerBoxes.get(layer) : undefined;
+		const boxes = layer ? this.layers.get(layer)?.boxes : undefined;
 		if (!layer || !boxes) return null;
 
 		// On a badge, which sits outside its box: that box.
@@ -244,14 +303,16 @@ export class OverlayController {
 
 	/** Hover highlight, at most once per frame. */
 	private onPointerMove(event: PointerEvent): void {
+		if (this.destroyed || !this.result || this.mode === "off") return;
 		this.pointer = { target: event.target, clientX: event.clientX, clientY: event.clientY };
 		if (this.pointerFrame) return;
 		const win = this.container.win;
 		const id = win.requestAnimationFrame(() => {
 			this.pointerFrame = null;
 			const at = this.pointer;
+			this.pointer = null;
 			const hit = at ? this.boxAt(at) : null;
-			this.setHovered(hit ? findBoxElement(hit.layer, hit.box.rawIndex) : null);
+			this.setHovered(hit ? this.layers.get(hit.layer)?.elements.get(hit.box.rawIndex) ?? null : null);
 		});
 		this.pointerFrame = { win, id };
 	}
@@ -264,6 +325,7 @@ export class OverlayController {
 	}
 
 	private onContextMenu(event: MouseEvent): void {
+		if (getBoxIndexFromEvent(event) === null && hasViewerMenu(event.target)) return;
 		// Text selected in this view: leave the right-click to the viewer.
 		const selection = this.container.win.getSelection();
 		if (
@@ -296,6 +358,7 @@ export class OverlayController {
 		if (!file || !result) return;
 		event.preventDefault();
 		event.stopPropagation();
-		openBoxMenu({ ...this.host, file, result, win: this.container.win }, box, event);
+		const { app, store, geometry } = this.host;
+		openBoxMenu({ app, store, geometry, file, result, win: this.container.win }, box, event);
 	}
 }

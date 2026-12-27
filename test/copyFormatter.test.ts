@@ -52,6 +52,15 @@ describe("formulas", () => {
 		expect(formatBoxForCopy(box({ type: "inline_equation", markdown: "x^2", formula: "x^2" }))).toBe("$x^2$");
 	});
 
+	it("keeps distinct formulas intact and recognizes a literal dollar", () => {
+		const pair = box({ type: "equation", formula: "$a$ + $b$" });
+		expect(formatFormulaBoxForCopy(pair, "without-dollar")).toBe("$a$ + $b$");
+		expect(formatBoxForCopy(pair)).toBe("$a$ + $b$");
+		const money = box({ type: "inline_equation", formula: String.raw`$x + \$5$` });
+		expect(formatFormulaBoxForCopy(money, "without-dollar")).toBe(String.raw`x + \$5`);
+		expect(formatBoxForCopy(box({ type: "equation", formula: "  " }))).toBe("");
+	});
+
 	it("copies text as it is", () => {
 		expect(formatBoxForCopy(box({ markdown: "  Hello $x$ world \n" }))).toBe("Hello $x$ world");
 	});
@@ -92,6 +101,40 @@ describe("tables", () => {
 		expect(markdown[0]).toBe("| Layer Type | Complexity per Layer | Sequential Operations | Maximum Path Length |");
 		expect(markdown[1]).toBe("| --- | --- | --- | --- |");
 		expect(markdown.length).toBeGreaterThan(3);
+	});
+});
+
+describe("table text and formulas", () => {
+	it("keeps comparisons intact across math and prose boundaries", () => {
+		const table = tableBox("<td><eq>a < b</eq> and <eq>c > d</eq></td><td><eq class='x'>p < 0.05</eq> <sup>*</sup></td>");
+		expect(tsvGrid(table)).toEqual([["$a < b$ and $c > d$", "$p < 0.05$ *"]]);
+		expect(latexRows(table)).toEqual(["$a < b$ and $c > d$ & $p < 0.05$ *"]);
+		expect(formatTableBoxForCopy(table, "markdown")).toContain("| $a < b$ and $c > d$ | $p < 0.05$ * |");
+	});
+
+	it("decodes entities before normalizing whitespace, including inside math", () => {
+		const table = tableBox("<td>A&#10;B&#x0a;C&#13;D&apos;s</td><td><eq>a&#9;&lt; b</eq></td>");
+		expect(tsvGrid(table)).toEqual([["A B C D's", "$a < b$"]]);
+		expect(formatTableBoxForCopy(table, "markdown")).toBe("| A B C D's | $a < b$ |\n| --- | --- |");
+	});
+
+	it("protects Markdown columns while preserving LaTeX norms", () => {
+		const table = tableBox(String.raw`<td><eq>\|x\|_2</eq></td><td>a|b</td>`);
+		expect(formatTableBoxForCopy(table, "markdown").split("\n")[0]).toBe(String.raw`| $\\\|x\\\|_2$ | a\|b |`);
+		expect(tsvGrid(table)).toEqual([[String.raw`$\|x\|_2$`, "a|b"]]);
+	});
+
+	it("round-trips escaped Markdown pipes without splitting a column", () => {
+		const table = tableBox(String.raw`<td><eq>\|x\|_2</eq></td><td>a|b</td>`);
+		const markdown = formatTableBoxForCopy(table, "markdown");
+		expect(tsvGrid(box({ type: "table", markdown }))).toEqual(tsvGrid(table));
+		const even = box({ type: "table", markdown: String.raw`| a\\| b\|c |` });
+		expect(tsvGrid(even)).toEqual([["a\\\\", "b|c"]]);
+	});
+
+	it("preserves literal private-use characters in prose and math", () => {
+		const table = tableBox("<td>\uE000A\uE001 <eq>\uE000B\uE001</eq></td>");
+		expect(tsvGrid(table)).toEqual([["\uE000A\uE001 $\uE000B\uE001$"]]);
 	});
 });
 
@@ -188,6 +231,9 @@ describe("tables with merged cells", () => {
 		['colspan=""', 1],
 		["colspan", 1],
 		['data-colspan="2"', 1],
+		['title="note colspan=3"', 1],
+		['title="a > b colspan=3" colspan=2', 2],
+		['colspan="3abc"', 1],
 		[`colspan="${"9".repeat(400)}"`, 1000],
 	])("reads the attribute %s", (attribute, width) => {
 		const [row] = tsvGrid(tableBox(`<td ${attribute}>a</td><td>b</td>`));
@@ -220,6 +266,25 @@ describe("tables with merged cells", () => {
 				expect(text.match(/x/g)?.length).toBe(count);
 			}
 		}
+	});
+
+	it("keeps nested text in the outer cell and keeps later rows and columns", () => {
+		const inner = "<table><tr><td>one</td><td>two</td></tr></table>";
+		const html = `<table><tr><td rowspan=2>${inner}</td><td>out</td></tr><tr><td>row2</td></tr></table>`;
+		const table = box({ type: "table", markdown: "Before " + html + " after" });
+		expect(tsvGrid(table)).toEqual([["one two", "out"], ["", "row2"]]);
+		expect(formatTableBoxForCopy(table, "html")).toBe(html);
+	});
+
+	it("ends both open and numbered spans at row-group boundaries", () => {
+		const html = `<table>
+			<thead><tr><th rowspan="0">H</th><th>V</th></tr><tr><th>V2</th></tr></thead>
+			<tbody><tr><td rowspan="3">r1</td><td>1</td></tr></tbody>
+			<tbody><tr><td rowspan="0">r2</td><td>2</td></tr></tbody>
+			<tfoot><tr><td>total</td><td>3</td></tr></tfoot></table>`;
+		expect(tsvGrid(box({ type: "table", markdown: html }))).toEqual([
+			["H", "V"], ["", "V2"], ["r1", "1"], ["r2", "2"], ["total", "3"],
+		]);
 	});
 
 	it("does not throw on malformed or nested tables", () => {

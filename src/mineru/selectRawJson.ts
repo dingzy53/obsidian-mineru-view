@@ -2,6 +2,7 @@
  * Adapted from mineru-for-zotero (src/modules/mineruClient/result.ts,
  * `hasPageBoxData`), AGPL-3.0-or-later.
  * Copyright (C) Asianfleet; Copyright (C) 2026 Ding Zheng Yuan.
+ * Modified by Ding Zheng Yuan, 2026.
  */
 
 /** The preferred file name of MinerU's middle JSON in a result folder. */
@@ -16,7 +17,7 @@ const EXCLUDED_NAMES = new Set(["structured_content.json"]);
 
 /**
  * The `.json` files of a result folder worth trying, best first:
- * `middle_json.json`, then every other `.json` in name order.
+ * `middle_json.json`, CLI `*_middle.json`, then other JSON in name order.
  */
 export function orderJsonCandidates(fileNames: readonly string[]): string[] {
 	const candidates = fileNames
@@ -25,7 +26,8 @@ export function orderJsonCandidates(fileNames: readonly string[]): string[] {
 		.sort((a, b) => a.localeCompare(b));
 	const preferred = candidates.filter((name) => name.toLowerCase() === MIDDLE_JSON_NAME);
 	const others = candidates.filter((name) => name.toLowerCase() !== MIDDLE_JSON_NAME);
-	return [...preferred, ...others];
+	const cli = (name: string) => name.toLowerCase().endsWith("_middle.json");
+	return [...preferred, ...others.filter(cli), ...others.filter((name) => !cli(name))];
 }
 
 /**

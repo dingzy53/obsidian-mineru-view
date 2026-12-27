@@ -44,6 +44,16 @@ describe("result folder paths", () => {
 		});
 	});
 
+	it.each(["C:\\MinerU", " c:/data", "/home/paper", "\\\\server\\share"])("rejects OS paths %s", (path) => {
+		expect(checkResultsFolder(path)).toEqual({ ok: false, error: "Use a path relative to the vault." });
+	});
+
+	it("preserves the exact vault segments of PDF and image names", () => {
+		expect(resultFolderOfPath("MinerU", "MinerU/ paper /middle_json.json")).toBe("MinerU/ paper ");
+		expect(resultImagePath("MinerU/ paper ", "images/ fig.png")).toBe("MinerU/ paper /images/ fig.png");
+		expect(candidateBoxImagePaths({ type: "image", page: 1, imagePath: "images/ fig.png" })).toEqual(["images/ fig.png"]);
+	});
+
 	it("finds the result folder a changed file belongs to", () => {
 		expect(resultFolderOfPath("MinerU", "MinerU/bert/middle_json.json")).toBe("MinerU/bert");
 		expect(resultFolderOfPath("MinerU", "MinerU/bert/images/a.jpg")).toBe("MinerU/bert");
@@ -90,6 +100,20 @@ describe("candidate image paths of a box", () => {
 			...fallback("page_0_figure_2"),
 			...fallback("page_0_image_2"),
 		]);
+	});
+
+	it.each([
+		["equation", "equation", "formula"], ["formula", "formula", "equation"],
+		["algorithm", "algorithm", "code"], ["interline_equation", "equation", "formula"],
+	])("tries the usual image names for %s", (type, first, second) => {
+		expect(candidateBoxImagePaths({ type, page: 2, sourceIndex: 3 })).toEqual([
+			...fallback(`page_1_${first}_3`), ...fallback(`page_1_${second}_3`),
+		]);
+	});
+
+	it("finds code crops and ignores unrelated raw type names", () => {
+		expect(candidateBoxImagePaths({ type: "code", page: 1, sourceIndex: 4 })).toEqual(fallback("page_0_code_4"));
+		expect(candidateBoxImagePaths({ type: "constructor", page: 1, sourceIndex: 4 })).toEqual([]);
 	});
 
 	it("has no fallback without an index, a page, or a cropped type", () => {

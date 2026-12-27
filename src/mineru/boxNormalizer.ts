@@ -1,6 +1,7 @@
 /*
  * Ported from mineru-for-zotero (src/modules/boxNormalizer.ts), AGPL-3.0-or-later.
  * Copyright (C) Asianfleet; Copyright (C) 2026 Ding Zheng Yuan.
+ * Modified by Ding Zheng Yuan, 2026.
  * https://github.com/dingzy53/mineru-for-zotero
  */
 import type { MinerUBoxType, NormalizedBox } from "./domain";
@@ -51,7 +52,7 @@ interface RawSpan {
 }
 
 /** Middle JSON 2.0 visual containers that own exactly one body child. */
-const V2_VISUAL_CONTAINERS = new Set(["image", "table", "chart", "code"]);
+const V2_VISUAL_CONTAINERS = new Set(["image", "table", "chart", "code", "algorithm"]);
 
 /** Middle JSON 2.0 structural containers whose text children become boxes. */
 const V2_STRUCTURE_CONTAINERS = new Set(["list", "index"]);
@@ -75,6 +76,8 @@ const V2_ANNOTATION_TYPES = new Set([
 	"chart_footnote",
 	"code_caption",
 	"code_footnote",
+	"algorithm_caption",
+	"algorithm_footnote",
 ]);
 
 export function normalizeMinerUBoxes(result: unknown): NormalizedBox[] {
@@ -97,6 +100,14 @@ function assignPageIndexLabels(boxes: NormalizedBox[]): NormalizedBox[] {
 		else byPage.set(box.page, [box]);
 	}
 	for (const pageBoxes of byPage.values()) {
+		// A child index can be local even if the body and the parent both
+		// have index zero. Keep the page-level index for crop filenames.
+		const pageIndices = new Set(pageBoxes
+			.filter((box) => !V2_ANNOTATION_TYPES.has(box.type))
+			.map((box) => box.sourceIndex));
+		for (const box of pageBoxes) {
+			if (V2_ANNOTATION_TYPES.has(box.type) && pageIndices.has(box.sourceIndex)) delete box.sourceIndex;
+		}
 		const indexed = pageBoxes.every((box) => typeof box.sourceIndex === "number");
 		const unique = indexed && new Set(pageBoxes.map((box) => box.sourceIndex)).size === pageBoxes.length;
 		pageBoxes.forEach((box, position) => {
@@ -127,10 +138,12 @@ function isDocumentV2(result: unknown): boolean {
 function normalizeDocumentV2(result: { pages?: V2Page[] }): NormalizedBox[] {
 	const boxes: NormalizedBox[] = [];
 	const pages = Array.isArray(result?.pages) ? result.pages : [];
-	for (const page of pages) {
-		const pageNumber = getPageNumber(page);
+	for (const [position, page] of pages.entries()) {
+		if (!page || typeof page !== "object") continue;
+		const pageNumber = getPageNumber(page, position);
 		const blocks = Array.isArray(page?.blocks) ? page.blocks : [];
 		for (const block of blocks) {
+			if (!block || typeof block !== "object") continue;
 			walkV2Block(block, pageNumber, boxes);
 		}
 	}
@@ -179,14 +192,11 @@ function emitV2VisualContainer(
 	}
 	const children = getV2ChildBlocks(block);
 	const body = children.find((child) => V2_BODY_TYPES.has(rawType(child)));
-	const annotations = children.filter((child) =>
-		V2_ANNOTATION_TYPES.has(rawType(child)),
-	);
 	// Unlike mineru-for-zotero, captions and footnotes are separate boxes
 	// here (they have their own bbox and index in the official layout.pdf),
 	// so the container's content is the body alone.
-	const markdown = body ? getV2BlockText(body).trim() : "";
-	const imagePath = body ? getBlockImagePath(body) : getBlockImagePath(block);
+	const markdown = body ? getV2BlockText(body).trim() : children.length ? "" : getV2BlockText(block).trim();
+	const imagePath = (body ? getBlockImagePath(body) : null) ?? getBlockImagePath(block);
 	const box: NormalizedBox = {
 		rawIndex: boxes.length,
 		sourceIndex: getSourceIndex(block),
@@ -201,18 +211,25 @@ function emitV2VisualContainer(
 		box.imagePath = imagePath;
 	}
 	if (type === "table") {
-		const tableFormats = getV2TableFormats(body, markdown);
+		const tableFormats = getV2TableFormats(body ?? block, markdown);
 		if (tableFormats) {
 			box.tableFormats = tableFormats;
 		}
 	}
-	boxes.push(box);
 	const containerIndex = box.sourceIndex;
 	const bodyIndex = body ? getSourceIndex(body) : undefined;
 	const localChildIndices =
 		typeof containerIndex === "number" && typeof bodyIndex === "number" && bodyIndex !== containerIndex;
-	for (const annotation of annotations) {
-		emitV2LeafBox(annotation, normalizeType(rawType(annotation)), pageNumber, boxes, localChildIndices);
+	// In particular a table caption can precede the body. Preserve that
+	// order when source indices are local and labels fall back to position.
+	if (!body) boxes.push(box);
+	for (const child of children) {
+		if (child === body) {
+			box.rawIndex = boxes.length;
+			boxes.push(box);
+		} else if (V2_ANNOTATION_TYPES.has(rawType(child))) {
+			emitV2LeafBox(child, normalizeType(rawType(child)), pageNumber, boxes, localChildIndices);
+		}
 	}
 }
 
@@ -310,24 +327,24 @@ function getV2BlockText(block: V2Block): string {
 }
 
 function joinInlineSpans(spans: RawSpan[]): string {
-	return spans
-		.map((span) => {
-			const type = String(span.type ?? "").toLowerCase();
-			const content = span.content ?? span.text ?? "";
-			if (type === "hyperlink" || Array.isArray(content)) {
-				return Array.isArray(content)
-					? joinInlineSpans(content as RawSpan[])
-					: "";
-			}
-			if (type === "equation_inline") {
-				return `$${String(content)}$`;
-			}
-			if (type === "code_inline") {
-				return `\`${String(content)}\``;
-			}
-			return String(content);
-		})
-		.join("");
+	let text = "";
+	let afterMath = false;
+	for (const span of spans) {
+		if (!span || typeof span !== "object") continue;
+		const type = String(span.type ?? "").toLowerCase();
+		const content = span.content ?? span.text ?? "";
+		const value = Array.isArray(content)
+			? joinInlineSpans(content as RawSpan[])
+			: typeof content === "string" ? content : "";
+		if (!value) continue;
+		const math = isInlineEquationType(type);
+		if ((math && /[\p{L}\p{N}$]$/u.test(text)) || (afterMath && /^[\p{L}\p{N}]/u.test(value))) text += " ";
+		if (math) text += `$${value.trim()}$`;
+		else if (type === "code_inline") text += `\`${value}\``;
+		else text += value;
+		afterMath = math;
+	}
+	return text;
 }
 
 // ── Legacy (pdf_info / para_blocks / layout_dets) ───────────────────
@@ -336,9 +353,10 @@ function normalizeLegacy(result: unknown): NormalizedBox[] {
 	const pages = extractPages(result);
 	const boxes: NormalizedBox[] = [];
 
-	for (const page of pages) {
+	for (const [position, page] of pages.entries()) {
+		if (!page || typeof page !== "object") continue;
 		const [width, height] = getPageSize(page);
-		const pageNumber = getPageNumber(page);
+		const pageNumber = getPageNumber(page, position);
 
 		for (const block of getPageBlocks(page)) {
 			const bbox = getBlockBbox(block);
@@ -384,8 +402,9 @@ function normalizeLegacy(result: unknown): NormalizedBox[] {
 }
 
 function extractPages(result: unknown): RawPage[] {
-	const value = result as { pages?: RawPage[]; pdf_info?: RawPage[] };
-	return value.pages ?? value.pdf_info ?? [];
+	const value = result as { pages?: RawPage[]; pdf_info?: RawPage[] } | null;
+	if (Array.isArray(value?.pdf_info)) return value.pdf_info;
+	return Array.isArray(value?.pages) ? value.pages : [];
 }
 
 function getPageSize(page: RawPage): [number, number] {
@@ -398,14 +417,17 @@ function getPageSize(page: RawPage): [number, number] {
 	return [positiveOrOne(width), positiveOrOne(height)];
 }
 
-function getPageNumber(page: RawPage): number {
-	if (Number.isFinite(Number(page.pageNo))) {
-		return Number(page.pageNo);
-	}
-	if (Number.isFinite(Number(page.page_idx))) {
-		return Number(page.page_idx) + 1;
-	}
-	return 1;
+function getPageNumber(page: RawPage, position: number): number {
+	// Some exporters include pageNo even when unset. Only use a valid
+	// one-based page number before falling back to the zero-based index.
+	const read = (value: unknown): number => {
+		if (typeof value === "number") return value;
+		return typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : NaN;
+	};
+	const pageNo = read(page.pageNo);
+	if (Number.isSafeInteger(pageNo) && pageNo > 0) return pageNo;
+	const index = read(page.page_idx);
+	return Number.isSafeInteger(index) && index >= 0 ? index + 1 : position + 1;
 }
 
 function getPageBlocks(page: RawPage): RawBlock[] {
@@ -419,6 +441,7 @@ function getPageBlocks(page: RawPage): RawBlock[] {
 }
 
 function flattenBlock(block: RawBlock): RawBlock[] {
+	if (!block || typeof block !== "object") return [];
 	if (!Array.isArray(block.blocks) || block.blocks.length === 0) {
 		return [block];
 	}
@@ -490,7 +513,7 @@ function getBlockMarkdown(block: RawBlock): string {
 	return String(
 		block.markdown ??
 			block.text ??
-			block.content ??
+			(typeof block.content === "string" ? block.content : undefined) ??
 			block.html ??
 			block.latex ??
 			getLinesText(block) ??
@@ -633,7 +656,6 @@ function safeDecodeUri(value: string): string {
 
 function normalizeImagePath(path: unknown): string | null {
 	const value = String(path ?? "")
-		.trim()
 		.replace(/\\/g, "/");
 	if (
 		!value ||
@@ -756,7 +778,7 @@ function isSoftHyphenBreak(text: string, nextLine: string): boolean {
 }
 
 function getSourceIndex(block: RawBlock): number | undefined {
-	return typeof block.index === "number" && Number.isFinite(block.index)
+	return typeof block.index === "number" && Number.isSafeInteger(block.index) && block.index >= 0
 		? block.index
 		: undefined;
 }

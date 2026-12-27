@@ -5,22 +5,12 @@ export function buildRectSubpath(page: number, rect: PdfBox): string {
 	return `#page=${page}&rect=${rect.join(",")}`;
 }
 
-/** `[[paper.pdf#page=3&rect=…|Table p.3]]` */
-export function buildRegionLink(linktext: string, page: number, rect: PdfBox, label: string): string {
-	return `[[${linktext}${buildRectSubpath(page, rect)}|${sanitizeAlias(label)}]]`;
+/** Obsidian can generate an embed for attachments. Honor the requested action. */
+export function asAttachmentLink(generated: string, embed: boolean): string {
+	return (embed ? "!" : "") + generated.replace(/^!/, "");
 }
 
-/** `![[paper.pdf#page=3&rect=…]]` */
-export function buildRegionEmbed(linktext: string, page: number, rect: PdfBox): string {
-	return `![[${linktext}${buildRectSubpath(page, rect)}]]`;
-}
-
-/** `![[MinerU/paper/images/page_2_image_0.jpg]]` */
-export function buildFileEmbed(linktext: string): string {
-	return `![[${linktext}]]`;
-}
-
-/** Brackets and pipes would break `[[…|alias]]`. */
-function sanitizeAlias(label: string): string {
+/** Avoid punctuation that changes the meaning of a wikilink alias. */
+export function sanitizeAlias(label: string): string {
 	return label.replace(/[[\]|]/g, " ").replace(/\s+/g, " ").trim();
 }

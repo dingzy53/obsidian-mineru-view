@@ -35,7 +35,9 @@ describe("mergeSettings", () => {
 
 describe("setting changes", () => {
 	it("validates a change from the UI", () => {
-		expect(applySettingChange(DEFAULT_SETTINGS, "resultsFolder", " /Out/ ").resultsFolder).toBe("Out");
+		expect(applySettingChange(DEFAULT_SETTINGS, "resultsFolder", " Out/ ").resultsFolder).toBe("Out");
+		expect(applySettingChange(DEFAULT_SETTINGS, "resultsFolder", " /Out/ ").resultsFolder)
+			.toBe(DEFAULT_SETTINGS.resultsFolder);
 		expect(applySettingChange(DEFAULT_SETTINGS, "fillOpacity", -1).fillOpacity).toBe(0);
 		expect(applySettingChange(DEFAULT_SETTINGS, "nope", 1)).toBe(DEFAULT_SETTINGS);
 	});
